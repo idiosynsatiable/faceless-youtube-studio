@@ -3,6 +3,7 @@
 import { createClient } from 'redis';
 import type { PipelineJobRequest } from '@/lib/queue-producer';
 import type { JobOutcome } from './types';
+import { renderJobInput } from '@/lib/render-input';
 
 export interface QueueAdapter {
   pop(timeoutMs?: number): Promise<PipelineJobRequest | null>;
@@ -128,21 +129,13 @@ return 1
 function isPipelineJobRequest(value: unknown): value is PipelineJobRequest {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
-  if (typeof v.id !== 'string' || typeof v.enqueuedAt !== 'string') return false;
+  if (typeof v.id !== 'string' || !/^[A-Za-z0-9-]{1,120}$/.test(v.id) || typeof v.enqueuedAt !== 'string') return false;
   if (v.kind === 'render') {
-    return (
-      typeof v.userId === 'string' &&
-      typeof v.projectId === 'string' &&
-      typeof v.title === 'string' &&
-      typeof v.durationMinutes === 'number' &&
-      typeof v.shortsCount === 'number' &&
-      typeof v.storyboardScenes === 'number' &&
-      typeof v.style === 'string'
-    );
+    return renderJobInput.required().partial({ script: true, shortDurationSeconds: true }).safeParse(v).success;
   }
   return (
     typeof v.videoProjectId === 'string' &&
-    v.authorization === 'user_confirmed' &&
+    (v.authorization === 'user_confirmed' || v.authorization === 'owner_autopilot') &&
     (v.privacyStatus === 'private' || v.privacyStatus === 'unlisted' || v.privacyStatus === 'public')
   );
 }

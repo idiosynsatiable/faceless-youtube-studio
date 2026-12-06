@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { z } from 'zod';
+import { renderJobInput } from '@/lib/render-input';
 import {
   getQueueProducer,
   QueueDisabledError,
@@ -8,16 +8,6 @@ import {
 } from '@/lib/queue-producer';
 
 export const runtime = 'nodejs';
-
-const renderJobInput = z.object({
-  userId: z.string().regex(/^[A-Za-z0-9_-]{8,120}$/),
-  projectId: z.string().regex(/^[A-Za-z0-9_-]{8,120}$/),
-  title: z.string().min(2).max(160),
-  durationMinutes: z.number().min(1).max(60).default(8),
-  shortsCount: z.number().int().min(0).max(10).default(1),
-  storyboardScenes: z.number().int().min(1).max(40).default(8),
-  style: z.enum(['cinematic', 'cinematic-clean', 'punchy', 'documentary']).default('cinematic-clean')
-});
 
 export async function POST(request: Request) {
   let body: unknown;

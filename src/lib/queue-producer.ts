@@ -22,6 +22,8 @@ export interface RenderJobRequest {
   durationMinutes: number;
   shortsCount: number;
   storyboardScenes: number;
+  script?: string;
+  shortDurationSeconds?: 15 | 30 | 45 | 60;
   style: 'cinematic' | 'cinematic-clean' | 'punchy' | 'documentary';
   enqueuedAt: string;
 }
@@ -78,13 +80,15 @@ export function disabledQueueProducer(): QueueProducer {
   };
 }
 
-let producerOverride: QueueProducer | null = null;
+// Next bundles instrumentation and routes separately in production. Keep the
+// process's Redis producer visible from both bundles.
+const queueRuntime = globalThis as typeof globalThis & { facelessQueueProducer?: QueueProducer };
 
 export function setQueueProducer(producer: QueueProducer | null): void {
-  producerOverride = producer;
+  queueRuntime.facelessQueueProducer = producer ?? undefined;
 }
 
 export function getQueueProducer(): QueueProducer {
-  if (producerOverride) return producerOverride;
+  if (queueRuntime.facelessQueueProducer) return queueRuntime.facelessQueueProducer;
   return disabledQueueProducer();
 }

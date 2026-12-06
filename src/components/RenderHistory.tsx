@@ -35,7 +35,7 @@ export default function RenderHistory() {
     return (
       <div className="card">
         <h2 className="text-lg font-semibold">No completed renders yet</h2>
-        <p className="mt-2 text-sm text-ink-300">The old demo cards are gone. Completed renders from this browser appear here after the worker finishes them.</p>
+        <p className="mt-2 text-sm text-ink-300">Completed videos from this browser appear here.</p>
         <Link href="/studio" className="mt-4 inline-flex rounded-md border border-signal-500 px-3 py-2 text-xs font-semibold text-signal-500 hover:bg-signal-500 hover:text-ink-950">Open Studio</Link>
       </div>
     );
@@ -56,7 +56,7 @@ export default function RenderHistory() {
           <div className="mt-4 flex flex-wrap gap-2">
             {item.outputs.map((output) => output.downloadUrl ? (
               <a key={`${item.jobId}-${output.profile}`} className="tag hover:border-signal-500" href={output.downloadUrl}>
-                {output.profile} · {output.width}×{output.height}
+                {output.profile}{output.width > 0 && ` · ${output.width}×${output.height}`}
               </a>
             ) : null)}
           </div>

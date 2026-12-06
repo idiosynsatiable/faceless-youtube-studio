@@ -5,45 +5,48 @@
   "description": "Faceless YouTube Studio — AI-assisted market intelligence, faceless video production, compliance, upload preparation, analytics feedback, and monetization planning.",
   "license": "MIT",
   "engines": {
-    "node": ">=18.18.0"
+    "node": ">=20.9.0"
   },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:ffmpeg-smoke": "tsx scripts/ffmpeg-render-smoke.ts",
+    "test:ffmpeg-smoke": "node --import tsx scripts/ffmpeg-render-smoke.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:seed": "tsx prisma/seed.ts",
+    "prisma:seed": "node --import tsx prisma/seed.ts",
     "scan:secrets": "bash scripts/scan-secrets.sh",
     "scan:placeholders": "bash scripts/scan-placeholders.sh",
     "verify": "bash scripts/verify-studio.sh",
-    "worker": "tsx src/worker/index.ts",
-    "autonomy": "tsx src/autonomy/index.ts",
-    "runner": "tsx src/runner/index.ts"
+    "worker": "node --import tsx src/worker/index.ts",
+    "autonomy": "node --import tsx src/autonomy/index.ts",
+    "runner": "node --import tsx src/runner/index.ts",
+    "test:studio-smoke": "node scripts/studio-render-smoke.mjs"
   },
   "dependencies": {
     "@prisma/client": "5.22.0",
-    "next": "14.2.35",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "redis": "4.7.0",
-    "zod": "3.23.8"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "20.14.0",
-    "@types/react": "18.3.3",
-    "@types/react-dom": "18.3.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "autoprefixer": "10.4.19",
-    "postcss": "8.4.41",
+    "postcss": "8.5.34",
     "prisma": "5.22.0",
     "tailwindcss": "3.4.10",
     "tsx": "4.16.5",
     "typescript": "5.5.4",
     "vitest": "2.0.5"
+  },
+  "overrides": {
+    "postcss": "$postcss"
   }
 }

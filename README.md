@@ -6,11 +6,20 @@ Faceless YouTube Studio is an AI-assisted market intelligence and faceless video
 
 The product never uses fake engagement, bot traffic, fake subscribers, fake likes, comment spam, view manipulation, stolen copyrighted content, misleading metadata, harmful misinformation, or deceptive monetization tactics.
 
-## Deploy with Vercel
+## Make a video
+
+1. Start the full stack with Docker Compose or the Railway web container. Set `STUDIO_ACCESS_PASSWORD` in the environment and sign in as `owner`.
+2. Open `/studio`. Enter a title and paste an English narration script, or add your own footage or stills. A script generates local synthetic narration, approximate captions, and title cards when you provide no visuals.
+3. Choose how many vertical clips to cut and a clip length of 15, 30, 45, or 60 seconds. A short source can produce fewer clips.
+4. Render and preview the 1080p master. Download the master, vertical clips, square preview, thumbnail, and caption track when present. The Videos page keeps the recent render list for the current browser.
+
+OpenAI and YouTube credentials are optional for video rendering. See [deployment](docs/DEPLOYMENT.md) for media persistence and account setup.
+
+## Deploy the web interface with Vercel
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fidiosynsatiable%2Ffaceless-youtube-studio&env=DATABASE_URL,JWT_SECRET,NEXT_PUBLIC_APP_URL&envDescription=DATABASE_URL%20%3D%20pooled%20Postgres%20URL%20%28Neon%20%2F%20Vercel%20Postgres%20%2F%20Supabase%29.%20JWT_SECRET%20%3D%20generate%20with%20%60openssl%20rand%20-base64%2048%60.%20NEXT_PUBLIC_APP_URL%20%3D%20the%20final%20Vercel%20URL%20or%20your%20custom%20domain.&envLink=https%3A%2F%2Fgithub.com%2Fidiosynsatiable%2Ffaceless-youtube-studio%2Fblob%2Fmain%2FLAUNCH_CHECKLIST.md&project-name=faceless-youtube-studio&repository-name=faceless-youtube-studio)
 
-The button opens Vercel's import flow pre-filled for this repo. The three required env vars are prompted in the form. After the first deploy, add the optional integration env vars (`STRIPE_*`, `YOUTUBE_*`, `REDIS_URL`, `OPENAI_API_KEY`) per `LAUNCH_CHECKLIST.md`. The app boots in disabled-safe mode until each integration is configured.
+The button opens Vercel's import flow pre-filled for this repo. The three required env vars are prompted in the form. After the first deploy, add the optional integration env vars (`STRIPE_*`, `YOUTUBE_*`, `REDIS_URL`, `OPENAI_API_KEY`) per `LAUNCH_CHECKLIST.md`. Set `STUDIO_ACCESS_PASSWORD` for access to the owner workspace. Use the Docker service for actual rendering because the web process and FFmpeg need the same media filesystem.
 
 ## Quick links
 
@@ -42,12 +51,12 @@ Next.js App Router, TypeScript, Tailwind CSS, PostgreSQL via Prisma, Redis-ready
 git clone <your-fork-of-this-repo>
 cd faceless-youtube-studio
 cp .env.example .env
-npm install
+npm ci
 ```
 
 ## Environment setup
 
-The product runs end to end with no third-party keys configured. YouTube OAuth, Stripe billing, and AI provider features all support a disabled-safe mode that returns clear 503 responses until env vars are filled in.
+The manual render workflow runs with Redis and FFmpeg and needs no third-party keys. YouTube OAuth, Stripe billing, and AI provider features all support a disabled-safe mode that returns clear 503 responses until env vars are filled in.
 
 Configure `.env` from `.env.example`. To enable optional integrations, fill in the matching keys.
 

@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { config } from '@/lib/config';
 import { getPrisma } from '@/lib/db';
 import {
@@ -13,7 +13,7 @@ export const runtime = 'nodejs';
 
 const OPERATOR_EMAIL = process.env.OPERATOR_EMAIL ?? 'operator@faceless-studio.local';
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code');
   const state = searchParams.get('state');
@@ -29,6 +29,10 @@ export async function GET(request: Request) {
   }
   if (!code || !state) {
     return NextResponse.json({ ok: false, reason: 'missing_parameters' }, { status: 400 });
+  }
+
+  if (request.cookies.get('youtube_oauth_state')?.value !== state) {
+    return NextResponse.json({ ok: false, reason: 'invalid_state' }, { status: 403 });
   }
 
   let tokens;
@@ -129,7 +133,9 @@ export async function GET(request: Request) {
       : await prisma.channel.create({ data: channelData });
 
     const redirectUrl = `${config.appUrl}/uploads?connected=${encodeURIComponent(channel.id)}`;
-    return NextResponse.redirect(redirectUrl, { status: 302 });
+    const response = NextResponse.redirect(redirectUrl, { status: 302 });
+    response.cookies.set('youtube_oauth_state', '', { path: '/api/youtube/callback', maxAge: 0 });
+    return response;
   } catch (err) {
     return NextResponse.json(
       {

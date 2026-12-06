@@ -9,13 +9,21 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Install
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+      - name: Generate Prisma client
+        run: npx prisma generate
       - name: Typecheck
         run: npm run typecheck
       - name: Test
@@ -35,3 +43,5 @@ jobs:
           DATABASE_URL: postgresql://faceless:faceless@localhost:5432/faceless_studio
           JWT_SECRET: ci_local_secret
           NEXT_PUBLIC_APP_URL: http://localhost:3000
+      - name: Production Studio render smoke
+        run: npm run test:studio-smoke

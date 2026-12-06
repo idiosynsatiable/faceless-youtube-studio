@@ -41,7 +41,7 @@ export async function initializeRedisQueueProducer(
     };
   }
 
-  const client = redisModule.createClient({ url: redisUrl });
+  const client = redisModule.createClient({ url: redisUrl, socket: { connectTimeout: 4000, reconnectStrategy: (retries) => retries >= 3 ? false : 500 } });
   client.on('error', (err: Error) => {
     console.error('[redis-bootstrap] client error:', err.message);
   });
@@ -58,12 +58,11 @@ export async function initializeRedisQueueProducer(
 
   const producer: QueueProducer = {
     async enqueue(request: PipelineJobRequest) {
-      await client.hSet(
+      await client.multi().hSet(
         STATUS_KEY,
         request.id,
         JSON.stringify({ status: 'queued', jobId: request.id, kind: request.kind ?? 'upload', updatedAt: new Date().toISOString() })
-      );
-      await client.rPush(queueKey, JSON.stringify(request));
+      ).rPush(queueKey, JSON.stringify(request)).exec();
       return { enqueued: true, queueKey };
     },
     async close() {

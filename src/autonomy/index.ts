@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Prisma } from '@prisma/client';
 import { config } from '@/lib/config';
@@ -528,19 +529,16 @@ export async function runAutonomyTick(): Promise<AutonomyTickResult> {
   }
 }
 
-async function sleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export async function runAutonomyLoop(): Promise<void> {
   const bootstrap = await initializeRedisQueueProducer();
   if (!bootstrap.ok && bootstrap.reason !== 'no_redis_url') {
     log(`Redis queue bootstrap failed (${bootstrap.reason}): ${bootstrap.message ?? ''}`);
   }
-  const signal = { aborted: false };
+  const controller = new AbortController();
+  const { signal } = controller;
   for (const name of ['SIGTERM', 'SIGINT']) {
     process.on(name, () => {
-      signal.aborted = true;
+      controller.abort();
       log(`received ${name}; finishing current tick and stopping`);
     });
   }
@@ -552,7 +550,9 @@ export async function runAutonomyLoop(): Promise<void> {
     } catch (err) {
       log(`tick failed: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
     }
-    if (!signal.aborted) await sleep(config.autonomy.intervalMinutes * 60_000);
+    if (!signal.aborted) await delay(config.autonomy.intervalMinutes * 60_000, undefined, { signal }).catch((error) => {
+      if (!signal.aborted) throw error;
+    });
   }
   await shutdownRedisQueueProducer();
   log('controller stopped');
