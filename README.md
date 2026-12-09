@@ -15,6 +15,10 @@ The product never uses fake engagement, bot traffic, fake subscribers, fake like
 
 OpenAI and YouTube credentials are optional for video rendering. See [deployment](docs/DEPLOYMENT.md) for media persistence and account setup.
 
+Quick Cut is available from Studio for short local projects. It turns a script and optional stills or an audio file into a vertical or widescreen video up to four minutes, plus an SRT caption file. Check the video and captions before uploading. The main Studio workflow supports automatic narration and FFmpeg exports.
+
+To use Quick Cut on its own, open `public/local-studio/index.html` in a browser with Canvas Capture and MediaRecorder support, or run `npm run package:quick-cut -- /path/to/Quick-Cut.html` to create a single file. Quick Cut uses MP4 when the browser supports it and WebM otherwise. Keep the tab visible while the video renders in real time. Scene text and timing can persist locally. Audio and images are kept only for the current session.
+
 ## Deploy the web interface with Vercel
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fidiosynsatiable%2Ffaceless-youtube-studio&env=DATABASE_URL,JWT_SECRET,NEXT_PUBLIC_APP_URL&envDescription=DATABASE_URL%20%3D%20pooled%20Postgres%20URL%20%28Neon%20%2F%20Vercel%20Postgres%20%2F%20Supabase%29.%20JWT_SECRET%20%3D%20generate%20with%20%60openssl%20rand%20-base64%2048%60.%20NEXT_PUBLIC_APP_URL%20%3D%20the%20final%20Vercel%20URL%20or%20your%20custom%20domain.&envLink=https%3A%2F%2Fgithub.com%2Fidiosynsatiable%2Ffaceless-youtube-studio%2Fblob%2Fmain%2FLAUNCH_CHECKLIST.md&project-name=faceless-youtube-studio&repository-name=faceless-youtube-studio)

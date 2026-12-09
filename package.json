@@ -13,6 +13,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "package:quick-cut": "node scripts/package-quick-cut.mjs",
     "test:watch": "vitest",
     "test:ffmpeg-smoke": "node --import tsx scripts/ffmpeg-render-smoke.ts",
     "prisma:generate": "prisma generate",

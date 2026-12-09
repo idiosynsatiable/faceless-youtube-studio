@@ -103,7 +103,17 @@ try {
   assert.equal((await fetch(origin + '/studio')).status, 401);
   const studioPage = await studioFetch('/studio');
   assert.equal(studioPage.status, 200);
-  assert.match(await studioPage.text(), /Narration script/);
+  const studioHtml = await studioPage.text();
+  assert.match(studioHtml, /Narration script/);
+  assert.match(studioHtml, /href="\/local-studio\/index.html"/);
+  const quickCut = await studioFetch('/local-studio/index.html');
+  assert.equal(quickCut.status, 200);
+  assert.match(await quickCut.text(), /<h1>Quick Cut<\/h1>/);
+  for (const asset of ['studio.js', 'studio.css']) {
+    const response = await studioFetch('/local-studio/' + asset);
+    assert.equal(response.status, 200);
+    assert.ok((await response.text()).length > 0);
+  }
   assert.equal((await studioFetch('/api/render/jobs', { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
 
   const workspace = `workspace-${randomBytes(6).toString('hex')}`;

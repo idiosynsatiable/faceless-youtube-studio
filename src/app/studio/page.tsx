@@ -11,6 +11,13 @@ export default function StudioPage() {
           Turn a script or your own footage into a narrated video, vertical Shorts, and downloadable publishing assets.
         </p>
       </div>
+      <div className="card flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-semibold">Quick Cut</h2>
+          <p className="mt-1 text-sm text-ink-300">Edit a short script, add stills and audio, and render it in your browser.</p>
+        </div>
+        <a className="tag hover:border-signal-500" href="/local-studio/index.html">Open Quick Cut</a>
+      </div>
       <VideoMaker />
     </AppShell>
   );
