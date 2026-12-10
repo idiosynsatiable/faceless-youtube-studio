@@ -242,7 +242,7 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
       await fs.mkdir(dir, { recursive: true });
       const design = await writeEpisodeArtwork(dir, episode.scenes, dependencies);
       const record: EpisodeRecord = {
-        jobId: id, topic: candidate.topic, title: episode.title, lane: candidate.lane, audience: candidate.audience,
+        jobId: id, topic: candidate.topic, title: episode.title, description: episode.description, lane: candidate.lane, audience: candidate.audience,
         score: candidate.score, createdAt: at, sources: evidence.sources, design, editorial
       };
       const result: LatestCycle = { status: 'queued', at, topic: candidate.topic, projectId: id, opportunityScore: candidate.score };

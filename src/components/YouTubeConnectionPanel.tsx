@@ -25,7 +25,7 @@ export default async function YouTubeConnectionPanel({ destination }: { destinat
         {(account.status === 'saved' || account.status === 'disconnected') && <a className="btn-primary" href={connectUrl}>{account.status === 'saved' ? 'Reconnect YouTube' : 'Connect YouTube'}</a>}
         <a className="tag hover:border-signal-500" href={studioUrl} target="_blank" rel="noreferrer">Open YouTube Studio</a>
       </div>
-      {destination === 'autopilot' && <p className="text-xs text-ink-300">For a first upload, download a finished video below, upload it as Private in YouTube Studio, and check the audience and disclosure settings.</p>}
+      {destination === 'autopilot' && <p className="text-xs text-ink-300">Choose Review upload on a finished export to confirm its audience and disclosure settings before sending it privately to YouTube.</p>}
     </section>
   );
 }

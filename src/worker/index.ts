@@ -16,6 +16,7 @@ import { hydrateUploadRequest } from './job-hydrator';
 import { hydrateRenderRequest } from './render-hydrator';
 import { planAutonomousShortUploads } from './shorts-publisher';
 import { uploadVideoToYouTube } from './youtube-uploader';
+import { deliverPrivateVideo } from './autopilot-delivery';
 import { createRedisQueueAdapter, unsupportedRedisAdapter, type QueueAdapter } from './queue';
 import type { JobOutcome, WorkerConfig } from './types';
 
@@ -63,6 +64,7 @@ async function renderRequest(
   config: WorkerConfig,
   log: (message: string) => void
 ): Promise<JobOutcome> {
+  if (request.kind === 'autopilot-private-upload') return deliverPrivateVideo(request, config);
   if (isRenderJobRequest(request)) {
     const hydration = await hydrateRenderRequest(request, { config });
     if (!hydration.ok) {
@@ -358,7 +360,7 @@ export async function runWorkerLoop(options: WorkerLoopOptions = {}): Promise<vo
       } else if (outcome.status === 'rejected') {
         await adapter.ack(outcome);
       } else {
-        if (request.kind === 'render') await adapter.ack(outcome);
+        if (request.kind === 'render' || request.kind === 'autopilot-private-upload') await adapter.ack(outcome);
         else await adapter.nack(request.id, outcome.errorMessage ?? 'failed', false);
       }
     } catch (err) {

@@ -1,6 +1,7 @@
 // Queue producer shared by render-only and YouTube publish jobs.
 
 import type { AutonomousRenderPlan } from './render-input';
+import type { PrivateUploadJob } from './autopilot-upload-input';
 
 export type UploadAuthorization = 'user_confirmed' | 'owner_autopilot';
 
@@ -31,7 +32,7 @@ export interface RenderJobRequest {
   enqueuedAt: string;
 }
 
-export type PipelineJobRequest = UploadJobRequest | RenderJobRequest;
+export type PipelineJobRequest = UploadJobRequest | RenderJobRequest | PrivateUploadJob;
 
 export function isRenderJobRequest(request: PipelineJobRequest): request is RenderJobRequest {
   return request.kind === 'render';

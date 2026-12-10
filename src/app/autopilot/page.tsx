@@ -5,6 +5,7 @@ import { readProductionActivity } from '@/autonomy/production-state';
 import { DEFAULT_INTERESTS, LANES } from '@/autonomy/editorial';
 import { loadConfig } from '@/lib/config';
 import { outputDownloadUrl } from '@/lib/render-downloads';
+import { profileForUpload, uploadAsset, uploadReviewPath } from '@/lib/autopilot-upload-input';
 
 export const dynamic = 'force-dynamic';
 
@@ -116,6 +117,15 @@ export default async function AutopilotPage() {
                 ))}</ul>
               </details>
               <div className="flex flex-wrap gap-2">{outputs.map((file) => <a className="tag hover:border-signal-500" href={file.href} key={file.href} download>{file.profile}</a>)}</div>
+              {episode.quality?.passed && outputs.some((file) => file.profile === 'Production notes') && (
+                <div className="flex flex-wrap gap-2" aria-label="Review a private YouTube upload">
+                  {uploadAsset.options.filter((asset) => outputs.some((file) => file.profile === profileForUpload(asset))).map((asset) => (
+                    <a className="tag hover:border-signal-500" href={uploadReviewPath(episode.jobId, asset)} key={asset}>
+                      Review upload · {asset === 'master' ? 'Long-form' : 'Short ' + asset.slice(-1)}
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
             {master && <video className="aspect-video w-full rounded-lg bg-ink-950" aria-label={`Preview ${episode.title}`} src={`${master.href}&preview=1`} controls playsInline preload="metadata" />}
           </article>;

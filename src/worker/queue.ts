@@ -4,6 +4,7 @@ import { createClient } from 'redis';
 import type { PipelineJobRequest } from '@/lib/queue-producer';
 import type { JobOutcome } from './types';
 import { renderQueueInput } from '@/lib/render-input';
+import { privateUploadJob } from '@/lib/autopilot-upload-input';
 
 export interface QueueAdapter {
   pop(timeoutMs?: number): Promise<PipelineJobRequest | null>;
@@ -133,6 +134,8 @@ function isPipelineJobRequest(value: unknown): value is PipelineJobRequest {
   if (v.kind === 'render') {
     return renderQueueInput.safeParse(v).success;
   }
+  if (v.kind === 'autopilot-private-upload') return privateUploadJob.safeParse(v).success;
+  if (v.kind !== 'upload' && v.kind !== undefined) return false;
   return (
     typeof v.videoProjectId === 'string' &&
     (v.authorization === 'user_confirmed' || v.authorization === 'owner_autopilot') &&

@@ -48,9 +48,13 @@ Run `npm run test:autonomy-smoke` with an empty Redis database at `AUTONOMY_SMOK
 
 Use the Google account that owns the channel. Enable YouTube Data API v3 in your Google Cloud project and create a Web application OAuth client. Register the exact Studio callback URI. For the local Compose installation, use `http://localhost:3000/api/youtube/callback`. For an HTTPS deployment, use its public Studio origin followed by `/api/youtube/callback`.
 
+For a Google OAuth app in Testing, add the channel owner's Google account under Audience as a test user. Google expires these authorizations after seven days for YouTube scopes, so expect to reconnect during the pilot.
+
 Set `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI`, and a unique `JWT_SECRET` in server secrets. Set `YOUTUBE_TARGET_HANDLE` to the intended channel handle and set `YOUTUBE_TARGET_CHANNEL_ID` to its immutable channel ID for a stricter lock. Apply the database migrations and restart the app. Open Autopilot or Uploads, select **Connect YouTube**, and approve the matching channel in Google. The panel displays the channel name and when Google verified it. If permissions are revoked or the key changes, reconnect.
 
-For an initial end-to-end review, keep the controller in render mode. Download a finished MP4, thumbnail, caption track, and production notes from Autopilot. Open YouTube Studio and upload the video as Private, using the production notes for title, description, and source links. Review the audience designation and synthetic media disclosure in YouTube Studio, wait for processing, and play the private upload to confirm it works.
+For an initial end-to-end review, keep the controller in render mode. Choose **Review upload** on a verified long-form or Short export. Preview the exact MP4 and its description and sources, select the audience and synthetic media disclosure, then choose **Upload as private**. Autopilot checks the connected channel again and sends the verified MP4. After YouTube accepts it, follow the link to YouTube Studio and confirm processing and playback. Use the downloadable thumbnail and SRT to add those assets in YouTube Studio.
+
+Uploads are limited to 200 MB per MP4 and use a durable queue. The same export has one private delivery record. An error before file transfer allows a manual retry. An interrupted transfer needs review in YouTube Studio to avoid duplicate uploads. Keep the same Redis volume to retain the delivery history.
 
 ## Vercel
 

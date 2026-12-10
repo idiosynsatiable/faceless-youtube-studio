@@ -3,13 +3,16 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createClient } from 'redis';
 import { runProductionTick } from '../src/autonomy/production';
-import { readProductionActivity } from '../src/autonomy/production-state';
-import { loadConfig } from '../src/lib/config';
+import { approvalFor, readDelivery, readReleasedVideo, submitPrivateUpload } from '../src/autonomy/private-delivery';
+import { productionRedis, readProductionActivity } from '../src/autonomy/production-state';
+import { config, loadConfig } from '../src/lib/config';
+import { uploadReviewPath, type PrivateUploadJob, type UploadAsset } from '../src/lib/autopilot-upload-input';
+import { deliverPrivateVideo } from '../src/worker/autopilot-delivery';
 import { runWorkerLoop } from '../src/worker/index';
 import { createRedisQueueAdapter } from '../src/worker/queue';
 
@@ -147,11 +150,11 @@ async function main() {
     assert.ok(address && typeof address === 'object');
     await new Promise<void>((resolve) => socket.close(() => resolve()));
     const password = randomBytes(24).toString('base64url');
+    const origin = `http://127.0.0.1:${address.port}`;
     app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1'], {
-      env: { ...process.env, PORT: String(address.port), REDIS_URL: url, STUDIO_ACCESS_PASSWORD: password, WORKER_OUTPUT_ROOT: exports },
+      env: { ...process.env, PORT: String(address.port), REDIS_URL: url, STUDIO_ACCESS_PASSWORD: password, WORKER_OUTPUT_ROOT: exports, NEXT_PUBLIC_APP_URL: origin },
       stdio: 'ignore'
     });
-    const origin = `http://127.0.0.1:${address.port}`;
     const header = { Authorization: `Basic ${Buffer.from(`owner:${password}`).toString('base64')}` };
     let health = false;
     for (let i = 0; i < 30 && !health; i++) {
@@ -250,7 +253,25 @@ async function main() {
     const notesResponse = await fetch(origin + downloadPath, { headers: header });
     assert.equal(notesResponse.status, 200);
     assert.equal(await notesResponse.text(), report);
-    console.log('Autonomous smoke passed: duplicate source exclusion, deferred research and recovery from a new publisher, provider fallback, queued production, original media, 1080p master, distinct Shorts, captions, thumbnail and source notes. No OAuth or live provider credentials used.');
+    const review = await fetch(origin + uploadReviewPath(completed.jobId, 'master'), { headers: header });
+    assert.equal(review.status, 200);
+    const reviewHtml = await review.text();
+    assert.match(reviewHtml, /Review private upload/);
+    assert.ok(reviewHtml.includes(pages[0].url));
+    const noApproval = await fetch(origin + '/api/autopilot/upload', {
+      method: 'POST', headers: header, body: new URLSearchParams({ renderId: completed.jobId })
+    });
+    assert.equal(noApproval.status, 403);
+    const missingDeclarations = await fetch(origin + '/api/autopilot/upload', {
+      method: 'POST', headers: { ...header, Origin: origin }, body: new URLSearchParams({ renderId: completed.jobId })
+    });
+    assert.equal(missingDeclarations.status, 400);
+
+    quit.aborted = true;
+    await worker;
+    worker = undefined;
+    await verifyPrivateDelivery(url, exports, completed.jobId, ffmpeg);
+    console.log('Autonomous smoke passed: evidence retries, original media, master and Shorts, release checks, owner review, private YouTube transfer, and safe retry handling. YouTube and media providers used fixtures.');
   } finally {
     quit.aborted = true;
     if (app?.exitCode === null) {
@@ -260,6 +281,87 @@ async function main() {
     await worker;
     await redis.quit();
     await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+async function verifyPrivateDelivery(redisUrl: string, outputsRoot: string, renderId: string, ffmpeg: string) {
+  const client = productionRedis(redisUrl);
+  const queue = createRedisQueueAdapter(redisUrl);
+  await client.connect();
+  try {
+    Object.assign(config.youtube, { enabled: true, clientId: 'fixture-client', clientSecret: 'local-test-value' });
+    const channelId = 'UCabcdefghijklmnopqrstuv';
+    let permission = true;
+    let interrupt = false;
+    let expectedSha = '';
+    let transfers = 0;
+    const transport: typeof fetch = async (input, init) => {
+      const url = new URL(input.toString());
+      if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'fixture-access' });
+      if (url.pathname === '/youtube/v3/channels') {
+        const id = !permission && url.searchParams.has('mine') ? 'UCwrongchannel01234567890' : channelId;
+        return Response.json({ items: [{ id, snippet: { title: 'Fixture channel' } }] });
+      }
+      assert.equal(url.pathname, '/upload/youtube/v3/videos');
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        assert.equal(body.status.privacyStatus, 'private');
+        assert.equal(body.status.selfDeclaredMadeForKids, true);
+        assert.equal(body.status.containsSyntheticMedia, false);
+        assert.match(body.snippet.description, /https:\/\/science-museum\.org/);
+        return new Response(null, { headers: { Location: 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=fixture' } });
+      }
+      assert.equal(init?.method, 'PUT');
+      const requestHeaders = new Headers(init.headers);
+      assert.equal(requestHeaders.get('Authorization'), 'Bearer fixture-access');
+      if (requestHeaders.has('Content-Range')) return new Response(null, { status: 308 });
+      transfers++;
+      assert.ok(Buffer.isBuffer(init?.body));
+      assert.equal(createHash('sha256').update(init.body).digest('hex'), expectedSha);
+      if (interrupt) throw new Error('fixture lost response');
+      return Response.json({ id: 'testVideo01' });
+    };
+    async function makeJob(asset: UploadAsset): Promise<PrivateUploadJob> {
+      const video = await readReleasedVideo(client, renderId, asset, outputsRoot);
+      assert.ok(video);
+      expectedSha = video.sha256;
+      return { id: randomUUID(), kind: 'autopilot-private-upload', enqueuedAt: new Date().toISOString(),
+        renderId, asset, channelId, approval: approvalFor(video, channelId), madeForKids: true, containsSyntheticMedia: false };
+    }
+    async function consume(job: PrivateUploadJob) {
+      const queued = await queue.pop(1000);
+      assert.deepEqual(queued, job);
+      const outcome = await deliverPrivateVideo(job, { inputsAllowlist: [], outputsRoot, ffmpegBinary: ffmpeg, jobTimeoutMs: 90_000, concurrency: 1 },
+        { redisUrl, fetch: transport, refreshToken: async () => 'fixture-refresh' });
+      await queue.ack(outcome);
+      return outcome;
+    }
+    const master = await makeJob('master');
+    const raced = await Promise.all([submitPrivateUpload(client, master), submitPrivateUpload(client, master)]);
+    assert.equal(raced.filter(Boolean).length, 1);
+    assert.equal((await consume(master)).status, 'completed');
+    assert.equal((await readDelivery(client, renderId, 'master'))?.videoId, 'testVideo01');
+    assert.equal(await submitPrivateUpload(client, master), false);
+    assert.equal(transfers, 1);
+
+    permission = false;
+    const short = await makeJob('short-1');
+    assert.equal(await submitPrivateUpload(client, short), true);
+    assert.equal((await consume(short)).status, 'rejected');
+    assert.equal((await readDelivery(client, renderId, 'short-1'))?.state, 'retryable');
+    assert.equal(transfers, 1);
+
+    permission = true;
+    interrupt = true;
+    const retry = await makeJob('short-1');
+    assert.equal(await submitPrivateUpload(client, retry), true);
+    assert.equal((await consume(retry)).status, 'rejected');
+    assert.equal((await readDelivery(client, renderId, 'short-1'))?.state, 'needs_review');
+    assert.equal(await submitPrivateUpload(client, retry), false);
+    assert.equal(transfers, 2);
+  } finally {
+    await queue.close();
+    await client.quit();
   }
 }
 

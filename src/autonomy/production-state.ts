@@ -25,6 +25,7 @@ export type EpisodeRecord = {
   jobId: string;
   topic: string;
   title: string;
+  description?: string;
   lane: Lane;
   audience: Candidate['audience'];
   score: number;
