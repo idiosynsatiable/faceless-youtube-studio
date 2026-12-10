@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { canonicalSource, createFirecrawlResearch } from '../src/lib/firecrawl-research';
-import { corroborate, rankCandidates, type Candidate, type Signal } from '../src/autonomy/editorial';
+import { EMPTY_EVIDENCE, corroborate, rankCandidates, type Candidate, type Signal } from '../src/autonomy/editorial';
 import { animateEditorialImage } from '../src/lib/runway-video';
+import { activeResearch, recordResearch, researchQuery, researchTargets, saveResearchTopic } from '../src/autonomy/research-backlog';
+import { mergeResearchSources } from '../src/autonomy/research-sources';
 import { renderJobInput, renderQueueInput } from '../src/lib/render-input';
 
 const signal: Signal = {
@@ -40,12 +42,39 @@ describe('autonomous research and asset boundaries', () => {
     expect(rankCandidates(raw, [signal], [], [candidate.topic])).toEqual([]);
     const fact = 'The museum will open a new public telescope to visitors next Saturday.';
     const badModel = async () => ({ claims: [{ claim: fact, sourceId: 'P1', evidence: 'A sentence that the article does not actually say.' }] });
+    const article = 'The museum will open a new public telescope to visitors next Saturday. A local nonprofit funded the installation after a community fundraising drive. Evening tours led by museum staff will include a lesson about the phases of the Moon and practical guidance for novice telescope users.';
     const pages = [
-      { ...signal, text: fact.repeat(10) },
-      { ...signal, url: 'https://news.org/report', publisher: 'news.org', text: fact.repeat(10) }
+      { ...signal, text: article },
+      { ...signal, url: 'https://news.org/report', publisher: 'news.org', text: 'The city newspaper reports the following announcement. ' + article }
     ];
-    expect(await corroborate(badModel, candidate, pages, 2)).toBeUndefined();
-    expect(await corroborate(badModel, candidate, [{ ...pages[0] }, { ...pages[1], publisher: 'museum.org' }], 2)).toBeUndefined();
+    expect(mergeResearchSources([], pages)).toHaveLength(1);
+    expect(await corroborate(badModel, candidate, pages, 2)).toMatchObject({
+      progress: { publishers: 1, citedPublishers: 0, supportedClaims: 0 }
+    });
+    expect((await corroborate(badModel, candidate, [
+      pages[0], { ...pages[1], text: 'A group of educators announced an illustrated exhibit showing changes in the way a sphere looks under a moving light. The workshop runs alongside a public observation program, with different presenters and a separate registration process.' }
+    ], 2))).toEqual({ progress: { publishers: 2, citedPublishers: 0, supportedClaims: 0 }, verified: undefined });
+  });
+
+  it('backs off thin findings, preserves provider retries, and reserves a fresh research slot', () => {
+    const now = new Date('2026-12-10T06:00:00Z');
+    const initial = recordResearch(candidate, undefined, 'insufficient_publications', EMPTY_EVIDENCE, [], now, 60);
+    const later = new Date(now.getTime() + 60 * 60_000);
+    const fresh = { ...candidate, topic: 'Planning the first lunar telescope' };
+    expect(initial.attempts).toBe(1);
+    expect(researchTargets([candidate, fresh], [initial], now.getTime())).toEqual([fresh]);
+    expect(researchTargets([fresh], [initial], later.getTime())).toEqual([candidate, fresh]);
+    expect(researchQuery(candidate, initial)).toContain('official announcement');
+    const outage = recordResearch(candidate, initial, 'provider_unavailable', EMPTY_EVIDENCE, [], later, 60);
+    expect(outage.attempts).toBe(1);
+    const second = recordResearch(candidate, outage, 'insufficient_claim_support', EMPTY_EVIDENCE, [], later, 60);
+    expect(second.nextCheckAt).toBe('2026-12-10T13:00:00.000Z');
+    expect(researchQuery(candidate, second)).toContain('primary documents');
+    const final = recordResearch(candidate, second, 'editorial_review', EMPTY_EVIDENCE, [], later, 60);
+    expect(final.nextCheckAt).toBeNull();
+    expect(researchTargets([candidate], [final], later.getTime())).toEqual([]);
+    expect(saveResearchTopic([initial], final)).toEqual([final]);
+    expect(activeResearch([final], later.getTime(), [candidate.topic])).toEqual([]);
   });
 
   it('restricts internal autonomous fields to producer jobs', () => {

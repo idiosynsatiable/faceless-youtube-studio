@@ -34,7 +34,9 @@ The controller can create videos on a schedule using four lanes. The lanes cover
 | `RUNWAY_API_KEY` and `AUTONOMY_MAX_VIDEO_CLIPS` | Optional image-to-video. Use image design and set the cap to 1 or 2. Provider failure leaves the original illustration in place. |
 | `AUTONOMY_INTERVAL_MINUTES`, `AUTONOMY_MAX_UPLOADS_PER_DAY`, `AUTONOMY_MIN_HOURS_BETWEEN_UPLOADS` | Control cadence and the rolling daily production-attempt budget. |
 
-A discovery cycle searches each lane once and researches up to two candidates. `AUTONOMY_MAX_VISUALS` caps the scene count and image requests per accepted episode. Store provider credentials as secrets and set provider-side caps for billable calls. The controller uses a Redis lease to serialize production and defers new work while the last episode is queued or rendering.
+A discovery cycle searches each lane once and researches up to two candidates, sharing those slots between fresh topics and saved topics due for a retry. The Autopilot research queue shows found sources, publisher and claim counts, and the next eligible retry. A subsequent pass uses a different query and draws on previously found material. Mirrored or substantially copied articles count as one source. Rendering requires at least three supported claims and the configured number of cited publishers.
+
+Automatic research stops after three completed passes, and queued research expires after 21 days. Research provider outages delay a retry without consuming an evidence pass. `AUTONOMY_MAX_VISUALS` caps the scene count and image requests per accepted episode. Store provider credentials as secrets and set provider-side caps for billable calls. The controller uses a Redis lease to serialize production and defers new work while the last episode is queued or rendering.
 
 Run `npm run autonomy:once` from a configured container to check one cycle. The existing worker renders the queued output. Open `/autopilot` to preview or download the master, selected Shorts, thumbnail, SRT and production notes. Captions are estimated from each scene's measured speech duration.
 

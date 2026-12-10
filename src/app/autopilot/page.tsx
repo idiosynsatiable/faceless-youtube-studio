@@ -1,10 +1,18 @@
 import AppShell from '@/components/AppShell';
+import LocalTime from '@/components/LocalTime';
 import { readProductionActivity } from '@/autonomy/production-state';
 import { DEFAULT_INTERESTS, LANES } from '@/autonomy/editorial';
 import { loadConfig } from '@/lib/config';
 import { outputDownloadUrl } from '@/lib/render-downloads';
 
 export const dynamic = 'force-dynamic';
+
+const RESEARCH_STATUS = {
+  insufficient_publications: 'Needs independent sources',
+  insufficient_claim_support: 'Needs stronger claim support',
+  editorial_review: 'Needs editorial revision',
+  provider_unavailable: 'Research provider temporarily unavailable'
+} as const;
 
 export default async function AutopilotPage() {
   const config = loadConfig();
@@ -36,7 +44,7 @@ export default async function AutopilotPage() {
             <span className="font-semibold capitalize">{cycle.status}</span>
             {cycle.topic ? ` · ${cycle.topic}` : ''}
             {cycle.reason && <span className="mt-1 block text-ink-300">{cycle.reason}</span>}
-            <time dateTime={cycle.at} className="mt-1 block text-xs text-ink-300">{cycle.at.slice(0, 16).replace('T', ' ')} UTC</time>
+            <span className="mt-1 block text-xs text-ink-300"><LocalTime dateTime={cycle.at} /></span>
           </p>}
         </section>
         <section className="card space-y-3" aria-label="Editorial coverage">
@@ -46,6 +54,38 @@ export default async function AutopilotPage() {
           <p className="text-xs text-ink-300">{config.production.youtubeDataKey ? 'Official YouTube popularity signals enabled.' : 'Discovery uses public web and news coverage.'}</p>
         </section>
       </div>
+      <section className="grid gap-3" aria-labelledby="research-queue">
+        <h2 className="text-xl font-semibold" id="research-queue">Research queue</h2>
+        <p className="text-sm text-ink-300">Episodes need at least {config.autonomy.minSourceCount} cited publishers and 3 supported claims to render.</p>
+        {activity?.research.length === 0 && <p className="text-sm text-ink-300">Topics awaiting additional sources or editorial review will appear here.</p>}
+        {activity?.research.map((item) => (
+          <article className="card grid min-w-0 gap-3 md:grid-cols-[1fr_auto]" key={item.topic}>
+            <div className="min-w-0 space-y-2">
+              <p className="text-xs text-ink-300">{LANES[item.lane].label} · {RESEARCH_STATUS[item.issue]}</p>
+              <h3 className="break-words text-lg font-semibold">{item.topic}</h3>
+              <p className="break-words text-sm text-ink-300">{item.angle}</p>
+              {item.sources.length > 0 && (
+                <details className="text-sm text-ink-300">
+                  <summary className="cursor-pointer">Sources found ({item.sources.length})</summary>
+                  <ul className="mt-2 grid gap-1">
+                    {item.sources.map((source) => (
+                      <li key={source.url}><a className="break-words underline" href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+            <div className="space-y-1 text-sm text-ink-300 md:text-right">
+              <p>Publishers found {item.progress.publishers} · Cited {item.progress.citedPublishers}</p>
+              <p>Supported claims {item.progress.supportedClaims} · {item.attempts} research {item.attempts === 1 ? 'pass' : 'passes'}</p>
+              {item.nextCheckAt
+                ? <p>Eligible to retry <LocalTime dateTime={item.nextCheckAt} /></p>
+                : <p>Automatic passes complete</p>}
+              <p className="text-xs">Last checked <LocalTime dateTime={item.lastCheckedAt} /></p>
+            </div>
+          </article>
+        ))}
+      </section>
       <section className="grid gap-3" aria-labelledby="episodes">
         <h2 className="text-xl font-semibold" id="episodes">Episodes</h2>
         {activity?.episodes.length === 0 && <p className="text-sm text-ink-300">Episodes appear here after a topic clears research and editorial review.</p>}

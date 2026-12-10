@@ -55,7 +55,7 @@ async function main() {
     'The astronomy program includes a hands-on demonstration explaining why the same object looks different from several positions.'
   ];
   const pages = [
-    { title: 'Planetarium announcement', url: 'https://science-museum.org/announcements/terrace', publisher: 'science-museum.org', description: sources[0], text: sources.join(' ') },
+    { title: 'Planetarium announcement', url: 'https://science-museum.org/announcements/terrace', publisher: 'science-museum.org', description: sources[0], text: sources[0] + ' The outdoor structure was built over the entrance hall and has a separate staircase near the visitor desk.' },
     { title: 'Guide to the Moon exhibit', url: 'https://city-science.org/visit/lunar-phases', publisher: 'city-science.org', description: sources[1], text: sources.slice(1).join(' ') }
   ];
   const episode = {
@@ -73,13 +73,22 @@ async function main() {
   let asks = 0;
   let images = 0;
   let clips = 0;
+  let time = new Date();
+  let discoveryAvailable = true;
+  const evidenceQueries: string[] = [];
   const deps = {
     options,
     inputRoot: path.join(root, 'inputs'),
+    now: () => time,
     search: async (query: string, params: { evidence?: boolean }) => {
-      if (params.evidence) return pages;
+      if (params.evidence) {
+        evidenceQueries.push(query);
+        return evidenceQueries.length === 1
+          ? [pages[0], { ...pages[0], url: 'https://mirror-news.org/news/terrace', publisher: 'mirror-news.org' }]
+          : [pages[1]];
+      }
       assert.ok(query.length > 0);
-      return pages.map(({ text: _text, ...page }) => page);
+      return discoveryAvailable ? pages.map(({ text: _text, ...page }) => page) : [];
     },
     demand: async () => [],
     ask: async (prompt: string) => {
@@ -104,10 +113,60 @@ async function main() {
   };
 
   let worker: Promise<void> | undefined;
+  let app: ReturnType<typeof spawn> | undefined;
   const quit = { aborted: false };
+  const exports = path.join(root, 'exports');
   try {
+    const thin = await runProductionTick(deps);
+    assert.equal(thin.status, 'skipped');
+    const postponed = await readProductionActivity(url);
+    assert.equal(postponed.research.length, 1);
+    assert.equal(postponed.research[0].issue, 'insufficient_publications');
+    assert.equal(postponed.research[0].progress.publishers, 1);
+    assert.equal(postponed.research[0].sources.length, 1);
+    assert.equal(postponed.research[0].attempts, 1);
+    assert.ok(postponed.research[0].nextCheckAt);
+    assert.equal(await redis.lLen('faceless:jobs:upload'), 0);
+    assert.equal(images, 0);
+    assert.equal(clips, 0);
+    discoveryAvailable = false;
+    assert.match((await runProductionTick(deps)).reason || '', /waiting for their next research pass/);
+    assert.equal(evidenceQueries.length, 1);
+
+    const socket = createServer().listen(0, '127.0.0.1');
+    await once(socket, 'listening');
+    const address = socket.address();
+    assert.ok(address && typeof address === 'object');
+    await new Promise<void>((resolve) => socket.close(() => resolve()));
+    const password = randomBytes(24).toString('base64url');
+    app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1'], {
+      env: { ...process.env, PORT: String(address.port), REDIS_URL: url, STUDIO_ACCESS_PASSWORD: password, WORKER_OUTPUT_ROOT: exports },
+      stdio: 'ignore'
+    });
+    const origin = `http://127.0.0.1:${address.port}`;
+    const header = { Authorization: `Basic ${Buffer.from(`owner:${password}`).toString('base64')}` };
+    let health = false;
+    for (let i = 0; i < 30 && !health; i++) {
+      if (app.exitCode !== null) throw new Error(`Studio server exited with code ${app.exitCode}`);
+      health = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(2000) }).then(r => r.ok).catch(() => false);
+      if (!health) await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assert.ok(health);
+    assert.equal((await fetch(origin + '/autopilot')).status, 401);
+    const waitingDashboard = await fetch(origin + '/autopilot', { headers: header });
+    assert.equal(waitingDashboard.status, 200);
+    const waitingHtml = await waitingDashboard.text();
+    assert.match(waitingHtml, /Needs independent sources/);
+    assert.match(waitingHtml, /Eligible to retry/);
+    assert.ok(waitingHtml.includes(pages[0].url));
+
+    time = new Date(postponed.research[0].nextCheckAt);
     const result = await runProductionTick(deps);
+    assert.equal(evidenceQueries.length, 2);
+    assert.match(evidenceQueries[1], /official announcement.*independent coverage/);
+    assert.notEqual(evidenceQueries[0], evidenceQueries[1]);
     assert.equal(result.status, 'queued', JSON.stringify(result));
+    assert.equal((await readProductionActivity(url)).research.length, 0);
     assert.equal(asks, 4);
     assert.equal(images, 4);
     assert.equal(clips, 1);
@@ -117,7 +176,6 @@ async function main() {
     assert.equal(images, 4, 'cadence must stop new media work before calling providers');
 
     const inputs = path.join(root, 'inputs');
-    const exports = path.join(root, 'exports');
     worker = runWorkerLoop({
       adapter: createRedisQueueAdapter(url), shutdownSignal: quit,
       config: { inputsAllowlist: [inputs], outputsRoot: exports, ffmpegBinary: ffmpeg, ffprobeBinary: ffprobe, concurrency: 1, jobTimeoutMs: 90_000 },
@@ -166,45 +224,23 @@ async function main() {
     assert.match(report, /Proposed audience · uncertain/);
     assert.doesNotMatch(report, /invented quote/);
     assert.match(report, /YouTube chapters\n00:00 The open terrace/);
-    const socket = createServer().listen(0, '127.0.0.1');
-    await once(socket, 'listening');
-    const address = socket.address();
-    assert.ok(address && typeof address === 'object');
-    await new Promise<void>((resolve) => socket.close(() => resolve()));
-    const password = randomBytes(24).toString('base64url');
-    const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1'], {
-      env: { ...process.env, PORT: String(address.port), REDIS_URL: url, STUDIO_ACCESS_PASSWORD: password, WORKER_OUTPUT_ROOT: exports },
-      stdio: 'ignore'
-    });
-    try {
-      const origin = `http://127.0.0.1:${address.port}`;
-      const header = { Authorization: `Basic ${Buffer.from(`owner:${password}`).toString('base64')}` };
-      let health = false;
-      for (let i = 0; i < 30 && !health; i++) {
-        if (app.exitCode !== null) throw new Error(`Studio server exited with code ${app.exitCode}`);
-        health = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(2000) }).then(r => r.ok).catch(() => false);
-        if (!health) await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      assert.ok(health);
-      assert.equal((await fetch(origin + '/autopilot')).status, 401);
-      const dashboard = await fetch(origin + '/autopilot', { headers: header });
-      assert.equal(dashboard.status, 200);
-      const html = await dashboard.text();
-      assert.ok(html.includes(episode.title));
-      assert.ok(html.includes('Production notes'));
-      const downloadPath = '/api/render/files?path=' + encodeURIComponent(path.relative(exports, notes.absolutePath));
-      const notesResponse = await fetch(origin + downloadPath, { headers: header });
-      assert.equal(notesResponse.status, 200);
-      assert.equal(await notesResponse.text(), report);
-    } finally {
-      if (app.exitCode === null) {
-        app.kill('SIGTERM');
-        await once(app, 'exit');
-      }
-    }
-    console.log('Autonomous smoke passed: research and review, provider fallback, queued production, original media, 1080p master, distinct Shorts, captions, thumbnail and source notes. No OAuth or live provider credentials used.');
+    const dashboard = await fetch(origin + '/autopilot', { headers: header });
+    assert.equal(dashboard.status, 200);
+    const html = await dashboard.text();
+    assert.ok(html.includes(episode.title));
+    assert.ok(html.includes('Production notes'));
+    assert.doesNotMatch(html, /Needs independent sources/);
+    const downloadPath = '/api/render/files?path=' + encodeURIComponent(path.relative(exports, notes.absolutePath));
+    const notesResponse = await fetch(origin + downloadPath, { headers: header });
+    assert.equal(notesResponse.status, 200);
+    assert.equal(await notesResponse.text(), report);
+    console.log('Autonomous smoke passed: duplicate source exclusion, deferred research and recovery from a new publisher, provider fallback, queued production, original media, 1080p master, distinct Shorts, captions, thumbnail and source notes. No OAuth or live provider credentials used.');
   } finally {
     quit.aborted = true;
+    if (app?.exitCode === null) {
+      app.kill('SIGTERM');
+      await once(app, 'exit');
+    }
     await worker;
     await redis.quit();
     await fs.rm(root, { recursive: true, force: true });

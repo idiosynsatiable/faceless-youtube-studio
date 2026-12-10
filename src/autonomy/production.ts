@@ -11,10 +11,12 @@ import { runCompliance } from '@/lib/compliance-engine';
 import type { RenderJobRequest } from '@/lib/queue-producer';
 import { AUTONOMOUS_WORKSPACE_ID, renderQueueInput } from '@/lib/render-input';
 import {
-  LANES, DEFAULT_INTERESTS, corroborate, draftEpisode, proposeCandidates, rankCandidates,
+  LANES, DEFAULT_INTERESTS, EMPTY_EVIDENCE, corroborate, draftEpisode, proposeCandidates, rankCandidates,
   type Candidate, type DemandVideo, type EditorialModel, type Episode, type Lane, type Signal, type VerifiedResearch
 } from './editorial';
-import { productionRedis, type EpisodeRecord, type LatestCycle, RECORDS, LATEST, LOCK, ATTEMPTS, QUEUE, STATUS } from './production-state';
+import { productionRedis, type EpisodeRecord, type LatestCycle, RECORDS, LATEST, LOCK, ATTEMPTS, QUEUE, STATUS, RESEARCH_QUEUE } from './production-state';
+import { activeResearch, recordResearch, researchKey, researchQuery, researchTargets, saveResearchTopic, type ResearchTopic } from './research-backlog';
+import { mergeResearchSources } from './research-sources';
 
 const HOUR = 3_600_000;
 const LEASE_TIME = 45 * 60_000;
@@ -27,8 +29,10 @@ redis.call('RPUSH', KEYS[3], ARGV[4])
 redis.call('LPUSH', KEYS[4], ARGV[5])
 redis.call('LTRIM', KEYS[4], 0, 59)
 redis.call('SET', KEYS[5], ARGV[6])
+redis.call('SET', KEYS[6], ARGV[7])
 return 1
 `;
+const updateUnderLeaseScript = "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end redis.call('SET', KEYS[2], ARGV[2]) return 1";
 const releaseScript = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
 
 type Search = (query: string, options: { region: string; evidence?: boolean }) => Promise<SearchHit[]>;
@@ -40,6 +44,7 @@ export type ProductionDependencies = {
   image?: (prompt: string) => Promise<Buffer>;
   animate?: (image: Buffer, concept: string) => Promise<Buffer>;
   inputRoot?: string;
+  now?: () => Date;
 };
 
 function notesFor(candidate: Candidate, episode: Episode, research: VerifiedResearch) {
@@ -93,7 +98,8 @@ async function writeEpisodeArtwork(
 export async function runProductionTick(dependencies: ProductionDependencies = { options: config }): Promise<LatestCycle> {
   const { options } = dependencies;
   const { firecrawlKey, youtubeDataKey, region, voice } = options.production;
-  const at = new Date().toISOString();
+  const now = dependencies.now?.() ?? new Date();
+  const at = now.toISOString();
   if (!options.autonomy.enabled) return { status: 'disabled', at, reason: 'Autonomous production is disabled.' };
   if (!firecrawlKey || !options.ai.enabled || !options.redisUrl) {
     return { status: 'skipped', at, reason: 'Firecrawl, OpenAI and Redis are required for research-driven production.' };
@@ -112,10 +118,21 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
   const inputRoot = dependencies.inputRoot ??
     (process.env.WORKER_INPUT_ALLOWLIST ?? '/var/lib/faceless-studio/inputs').split(',')[0].trim();
   let locked = false;
+  let research: ResearchTopic[] = [];
+
+  async function persistResearch(topics: ResearchTopic[]) {
+    const accepted = await client.eval(updateUnderLeaseScript, {
+      keys: [LOCK, RESEARCH_QUEUE], arguments: [token, JSON.stringify(topics)]
+    });
+    if (accepted !== 1) throw new Error('The production lease expired while saving the research queue.');
+    research = topics;
+  }
 
   async function save(status: LatestCycle['status'], reason: string): Promise<LatestCycle> {
     const result = { status, reason, at };
-    await client.set(LATEST, JSON.stringify(result));
+    await client.eval(updateUnderLeaseScript, {
+      keys: [LOCK, LATEST], arguments: [token, JSON.stringify(result)]
+    });
     return result;
   }
 
@@ -123,9 +140,15 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
     locked = (await client.set(LOCK, token, { NX: true, PX: LEASE_TIME })) === 'OK';
     if (!locked) return { status: 'skipped', at, reason: 'Another production cycle is already running.' };
 
-    const current = Date.parse(at);
-    const [rows, attempts] = await Promise.all([client.lRange(RECORDS, 0, 59), client.lRange(ATTEMPTS, 0, 7)]);
+    const current = now.getTime();
+    const [rows, attempts, savedResearch] = await Promise.all([
+      client.lRange(RECORDS, 0, 59), client.lRange(ATTEMPTS, 0, 7), client.get(RESEARCH_QUEUE)
+    ]);
     const recent = rows.map((row) => JSON.parse(row) as EpisodeRecord);
+    const seen = recent.filter((record) => current - Date.parse(record.createdAt) < REVIEW_WINDOW).map((record) => record.topic);
+    const savedTopics = savedResearch ? JSON.parse(savedResearch) as ResearchTopic[] : [];
+    research = activeResearch(savedTopics, current, seen);
+    if (research.length !== savedTopics.length) await persistResearch(research);
     if (recent[0]) {
       const previous = await client.hGet(STATUS, recent[0].jobId);
       const state = previous && JSON.parse(previous).status;
@@ -146,29 +169,60 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
     const signals: Signal[] = sources.flatMap((result, index) => result.status === 'fulfilled'
       ? result.value.map((hit, item) => ({ ...hit, id: `S${index + 1}-${item + 1}`, lane: searches[index] }))
       : []);
-    if (!signals.length) return save('skipped', 'Firecrawl returned no usable discovery results.');
-    const seen = recent.filter((record) => current - Date.parse(record.createdAt) < REVIEW_WINDOW).map((record) => record.topic);
-    const raw = await proposeCandidates(ask, signals, videos, interests, seen);
-    const ranked = rankCandidates(raw, signals, videos, seen)
-      .filter((candidate) => candidate.score >= options.autonomy.minOpportunityScore);
-    if (!ranked.length) return save('skipped', 'No new topic passed the evidence and audience-interest threshold.');
-    // Prefer a second editorial lane when its candidate is within five points of the leader.
+    const ranked = signals.length ? rankCandidates(
+      await proposeCandidates(ask, signals, videos, interests, seen).catch(() => ({ candidates: [] })), signals, videos, seen
+    ).filter((candidate) => candidate.score >= options.autonomy.minOpportunityScore) : [];
     const lastLane = recent[0]?.lane;
     const preferred = ranked.findIndex((candidate) => candidate.lane !== lastLane && ranked[0].score - candidate.score <= 5);
     if (preferred > 0) ranked.unshift(...ranked.splice(preferred, 1));
+    const targets = researchTargets(ranked, research, current);
+    if (!targets.length) {
+      if (research.some((topic) => topic.nextCheckAt)) return save('skipped', 'Saved topics are waiting for their next research pass.');
+      return save('skipped', signals.length
+        ? 'No new topic passed the audience-interest threshold.' : 'Firecrawl returned no usable discovery results.');
+    }
+    for (const candidate of targets) {
+      const key = researchKey(candidate);
+      const prior = research.find((topic) => researchKey(topic.candidate) === key);
+      let pages = prior?.pages ?? [];
+      let progress = prior?.progress ?? EMPTY_EVIDENCE;
+      async function defer(issue: ResearchTopic['issue']) {
+        const deferred = recordResearch(candidate, prior, issue, progress, pages, now, options.autonomy.intervalMinutes);
+        await persistResearch(saveResearchTopic(research, deferred));
+      }
 
-    for (const candidate of ranked.slice(0, 2)) {
-      const query = `"${candidate.topic.replace(/["\\\n]/g, ' ')}" ${candidate.angle.replace(/https?:\/\/\S+/g, '').slice(0, 160)}`;
-      const evidence = await corroborate(ask, candidate, await search(query, { region, evidence: true }), options.autonomy.minSourceCount);
-      if (!evidence) continue;
-      const episode = await draftEpisode(ask, candidate, evidence, Math.min(10, options.autonomy.maxVisuals));
-      if (!episode) continue;
+      const fresh = await search(researchQuery(candidate, prior), { region, evidence: true }).catch(() => null);
+      if (fresh === null) {
+        await defer('provider_unavailable');
+        continue;
+      }
+      pages = mergeResearchSources(pages, fresh);
+      const assessment = await corroborate(ask, candidate, pages, options.autonomy.minSourceCount).catch(() => null);
+      if (assessment === null) {
+        progress = { ...progress, publishers: new Set(pages.map((page) => page.publisher)).size };
+        await defer('provider_unavailable');
+        continue;
+      }
+      progress = assessment.progress;
+      const evidence = assessment.verified;
+      if (!evidence) {
+        await defer(progress.publishers < options.autonomy.minSourceCount ? 'insufficient_publications' : 'insufficient_claim_support');
+        continue;
+      }
+      const episode = await draftEpisode(ask, candidate, evidence, Math.min(10, options.autonomy.maxVisuals)).catch(() => null);
+      if (!episode) {
+        await defer(episode === null ? 'provider_unavailable' : 'editorial_review');
+        continue;
+      }
       const script = episode.scenes.map((scene) => scene.narration).join('\n\n');
       const compliance = runCompliance({
         scriptText: script, metadata: { title: episode.title, description: episode.description, tags: [] },
         flags: { hasAffiliateLinks: false, hasSponsor: false, aiGeneratedContent: true, thirdPartyFootage: false }
       });
-      if (!compliance.passed) continue;
+      if (!compliance.passed) {
+        await defer('editorial_review');
+        continue;
+      }
       const id = randomUUID();
       const dir = path.join(inputRoot, AUTONOMOUS_WORKSPACE_ID, id);
       const job: RenderJobRequest = {
@@ -183,7 +237,7 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
         enqueuedAt: at
       };
       renderQueueInput.parse(job);
-      await client.multi().lPush(ATTEMPTS, String(Date.now())).lTrim(ATTEMPTS, 0, 7).exec();
+      await client.multi().lPush(ATTEMPTS, String(dependencies.now?.().getTime() ?? Date.now())).lTrim(ATTEMPTS, 0, 7).exec();
       await fs.mkdir(dir, { recursive: true });
       const design = await writeEpisodeArtwork(dir, episode.scenes, dependencies);
       const record: EpisodeRecord = {
@@ -192,9 +246,10 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
       };
       const result: LatestCycle = { status: 'queued', at, topic: candidate.topic, projectId: id, opportunityScore: candidate.score };
       const accepted = await client.eval(enqueueScript, {
-        keys: [LOCK, STATUS, QUEUE, RECORDS, LATEST],
+        keys: [LOCK, STATUS, QUEUE, RECORDS, LATEST, RESEARCH_QUEUE],
         arguments: [token, id, JSON.stringify({ jobId: id, status: 'queued', kind: 'render', updatedAt: at }),
-          JSON.stringify(job), JSON.stringify(record), JSON.stringify(result)]
+          JSON.stringify(job), JSON.stringify(record), JSON.stringify(result),
+          JSON.stringify(research.filter((topic) => researchKey(topic.candidate) !== key))]
       });
       if (accepted !== 1) {
         await fs.rm(dir, { recursive: true, force: true });
@@ -202,7 +257,7 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
       }
       return result;
     }
-    return save('skipped', 'No topic had enough corroborated facts for a reviewed episode.');
+    return save('skipped', 'Research findings were saved. See the research queue for each topic’s status.');
   } catch (error) {
     return save('failed', error instanceof Error ? error.message.slice(0, 240) : 'The production cycle failed.');
   } finally {
