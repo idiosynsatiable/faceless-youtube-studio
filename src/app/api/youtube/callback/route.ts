@@ -3,15 +3,16 @@ import { config } from '@/lib/config';
 import { getPrisma } from '@/lib/db';
 import {
   exchangeAuthorizationCode,
-  getMyChannel,
   verifyTargetChannel,
-  YouTubeClientError
+  YouTubeClientError,
+  type YouTubeChannelInfo
 } from '@/lib/youtube-client';
 import { encryptSecret, CryptoVaultError } from '@/lib/crypto-vault';
+import { YOUTUBE_OPERATOR_EMAIL, YOUTUBE_RETURN_COOKIE, youtubeConnectionSetup, youtubeReturnPath } from '@/lib/youtube-connection';
 
 export const runtime = 'nodejs';
 
-const OPERATOR_EMAIL = process.env.OPERATOR_EMAIL ?? 'operator@faceless-studio.local';
+
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -35,21 +36,24 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: false, reason: 'invalid_state' }, { status: 403 });
   }
 
+  const missing = youtubeConnectionSetup(config);
+  if (missing.length) {
+    return NextResponse.json({ ok: false, reason: 'connection_setup_required', missing }, { status: 503 });
+  }
+
   let tokens;
   try {
     tokens = await exchangeAuthorizationCode(code);
   } catch (err) {
     const message = err instanceof YouTubeClientError ? err.message : 'token exchange failed';
-    const body = err instanceof YouTubeClientError ? err.body : undefined;
     return NextResponse.json(
-      { ok: false, reason: 'token_exchange_failed', detail: message, providerBody: body },
+      { ok: false, reason: 'token_exchange_failed', detail: message },
       { status: 502 }
     );
   }
 
-  let channelInfo;
+  let channelInfo: YouTubeChannelInfo;
   try {
-    channelInfo = await getMyChannel(tokens.accessToken);
     const lock = await verifyTargetChannel(
       tokens.accessToken,
       config.autonomy.targetHandle,
@@ -67,6 +71,7 @@ export async function GET(request: NextRequest) {
         { status: 403 }
       );
     }
+    channelInfo = lock.mine;
   } catch (err) {
     const message = err instanceof YouTubeClientError ? err.message : 'channel lookup failed';
     return NextResponse.json(
@@ -100,10 +105,10 @@ export async function GET(request: NextRequest) {
 
   try {
     const user = await prisma.user.upsert({
-      where: { email: OPERATOR_EMAIL },
+      where: { email: YOUTUBE_OPERATOR_EMAIL },
       update: {},
       create: {
-        email: OPERATOR_EMAIL,
+        email: YOUTUBE_OPERATOR_EMAIL,
         passwordHash: 'oauth-only-operator',
         subscriptionTier: 'studio'
       }
@@ -132,9 +137,14 @@ export async function GET(request: NextRequest) {
       ? await prisma.channel.update({ where: { id: existing.id }, data: channelData })
       : await prisma.channel.create({ data: channelData });
 
-    const redirectUrl = `${config.appUrl}/uploads?connected=${encodeURIComponent(channel.id)}`;
+    const destination = youtubeReturnPath(request.cookies.get(YOUTUBE_RETURN_COOKIE)?.value);
+    const redirectUrl = new URL(destination, config.appUrl);
+    redirectUrl.searchParams.set('connected', channel.id);
     const response = NextResponse.redirect(redirectUrl, { status: 302 });
-    response.cookies.set('youtube_oauth_state', '', { path: '/api/youtube/callback', maxAge: 0 });
+    response.headers.set('Cache-Control', 'no-store');
+    const cookieOptions = { path: '/api/youtube/callback', maxAge: 0, secure: config.youtube.redirectUri.startsWith('https:') };
+    response.cookies.set('youtube_oauth_state', '', cookieOptions);
+    response.cookies.set(YOUTUBE_RETURN_COOKIE, '', cookieOptions);
     return response;
   } catch (err) {
     return NextResponse.json(

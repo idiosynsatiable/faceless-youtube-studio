@@ -178,6 +178,7 @@ export async function hydrateRenderRequest(
       plan,
       inputs,
       productionNotes,
+      qualityNarration: request.autonomousPlan && request.script ? request.script : undefined,
       enqueuedAt: request.enqueuedAt
     }
   };

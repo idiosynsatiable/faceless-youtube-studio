@@ -104,8 +104,16 @@ async function main() {
           { claim: 'This invented quote must never be printed.', evidence: 'This invented quote must never be printed.', sourceId: 'P2' }
         ] };
       }
-      if (prompt.startsWith('Write an original')) return episode;
-      if (prompt.startsWith('Review this drafted')) return { supported: true, audienceSafe: true, originalVisuals: true };
+      if (prompt.startsWith('Write an original')) {
+        return prompt.includes('Review findings:') ? episode : { ...episode, thumbnailText: 'The Moon doubled in size' };
+      }
+      if (prompt.startsWith('Independently fact-check')) {
+        const sections = ['title', 'description', 'thumbnail', ...episode.scenes.map((_, index) => `scene-${index + 1}`)];
+        return { sections: sections.map((section) => {
+          const supported = section !== 'thumbnail' || !prompt.includes('The Moon doubled in size');
+          return { section, supported, issues: supported ? [] : ['The excerpts do not support the size claim.'] };
+        }), audienceSafe: true, originalVisuals: true };
+      }
       throw new Error('Unexpected editorial prompt');
     },
     image: async () => { images++; if (images === 3) throw new Error('Image provider unavailable for this shot'); return image; },
@@ -167,7 +175,7 @@ async function main() {
     assert.notEqual(evidenceQueries[0], evidenceQueries[1]);
     assert.equal(result.status, 'queued', JSON.stringify(result));
     assert.equal((await readProductionActivity(url)).research.length, 0);
-    assert.equal(asks, 4);
+    assert.equal(asks, 6);
     assert.equal(images, 4);
     assert.equal(clips, 1);
     const pending = await runProductionTick(deps);
@@ -196,6 +204,8 @@ async function main() {
     assert.equal(completed.lane, 'family');
     assert.equal(completed.audience, 'uncertain');
     assert.equal(completed.sources.length, 2);
+    assert.deepEqual(completed.editorial, { sections: 7, revised: true });
+    assert.equal(completed.quality?.passed, true);
     assert.deepEqual(completed.design, { images: 3, clips: 1 });
     const exportsByName = new Map(completed.outputs.map((item) => [item.profile, item]));
     const master = exportsByName.get('YouTube long-form 16:9');
@@ -204,7 +214,11 @@ async function main() {
     const thumb = exportsByName.get('Thumbnail still');
     const captions = exportsByName.get('Caption track');
     const notes = exportsByName.get('Production notes');
-    assert.ok(master && short && second && thumb && captions && notes);
+    const quality = exportsByName.get('Quality report');
+    assert.ok(master && short && second && thumb && captions && notes && quality);
+    const receipt = JSON.parse(await fs.readFile(quality.absolutePath, 'utf8'));
+    assert.equal(receipt.passed, true);
+    assert.ok(receipt.checks.every((item: { sha256?: string }) => /^[a-f0-9]{64}$/.test(item.sha256 ?? '')));
     function streams(filename: string) {
       return JSON.parse(execFileSync(ffprobe,
         ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,width,height', '-of', 'json', filename], { encoding: 'utf8' })).streams;
@@ -229,6 +243,8 @@ async function main() {
     const html = await dashboard.text();
     assert.ok(html.includes(episode.title));
     assert.ok(html.includes('Production notes'));
+    assert.ok(html.includes('Export checks passed'));
+    assert.ok(html.includes('YouTube channel'));
     assert.doesNotMatch(html, /Needs independent sources/);
     const downloadPath = '/api/render/files?path=' + encodeURIComponent(path.relative(exports, notes.absolutePath));
     const notesResponse = await fetch(origin + downloadPath, { headers: header });

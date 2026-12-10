@@ -1,7 +1,8 @@
 import { createClient } from 'redis';
-import type { Candidate, Lane, VerifiedResearch } from './editorial';
+import type { Candidate, Lane, ReviewedEpisode, VerifiedResearch } from './editorial';
 import type { SearchHit } from '@/lib/firecrawl-research';
 import type { ResearchTopic } from './research-backlog';
+import type { JobOutcome, ProductionQuality } from '@/worker/types';
 
 export const RESEARCH_QUEUE = 'faceless:production:research';
 export const RECORDS = 'faceless:production:episodes';
@@ -30,6 +31,7 @@ export type EpisodeRecord = {
   createdAt: string;
   sources: VerifiedResearch['sources'];
   design: { images: number; clips: number };
+  editorial?: ReviewedEpisode['editorial'];
 };
 type Outcome = { profile: string; absolutePath: string; width: number; height: number; durationSeconds: number };
 export type ProductionActivity = {
@@ -45,7 +47,7 @@ export type ProductionActivity = {
     lastCheckedAt: string;
     sources: Array<Pick<SearchHit, 'url' | 'title'>>;
   }>;
-  episodes: Array<EpisodeRecord & { status: string; outputs: Outcome[]; error?: string }>;
+  episodes: Array<EpisodeRecord & { status: string; outputs: Outcome[]; error?: string; quality?: ProductionQuality }>;
 };
 
 export function productionRedis(url: string) {
@@ -75,9 +77,9 @@ export async function readProductionActivity(url: string): Promise<ProductionAct
     return {
       latest, research,
       episodes: records.map((record, index) => {
-        const result = results[index] ? JSON.parse(results[index]!) : null;
+        const result = results[index] ? JSON.parse(results[index]!) as JobOutcome : null;
         const status = statuses[index] ? JSON.parse(statuses[index]!).status : 'unavailable';
-        return { ...record, status: result?.status ?? status, outputs: result?.outputs ?? [], error: result?.errorMessage };
+        return { ...record, status: result?.status ?? status, outputs: result?.outputs ?? [], error: result?.errorMessage, quality: result?.quality };
       })
     };
   } finally { if (client.isOpen) await client.quit(); }

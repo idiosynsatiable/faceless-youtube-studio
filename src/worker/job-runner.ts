@@ -1,11 +1,13 @@
 // Job runner for the safe FFmpeg assembly pipeline.
 
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { AssemblyJob, JobOutcome, WorkerConfig } from './types';
 import { validateInputPath, safeJoinUnderRoot } from './path-allowlist';
 import { buildPipeline, UnsafeArgumentError, type StageArgs, type BuiltPipeline } from './ffmpeg-args';
 import { realSpawn, type SpawnFn } from './spawn';
+import { verifyAutonomousExports } from './export-quality';
 
 export interface JobRunnerOptions {
   config: WorkerConfig;
@@ -70,9 +72,13 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
   }
   log.push(`validated ${validatedInputs.length} asset(s)`);
 
-  const workDir = workDirFor(options.config, job);
-  const outputDir = outputDirFor(options.config, job);
-  for (const dir of [workDir, outputDir]) {
+  const narration = job.qualityNarration;
+  const attempt = narration ? randomUUID() : '';
+  const workRoot = workDirFor(options.config, job);
+  const workDir = attempt ? `${workRoot}-${attempt}` : workRoot;
+  const releaseDir = path.join(outputDirFor(options.config, job), attempt);
+  const outputDir = attempt ? path.join(workDir, 'exports') : releaseDir;
+  for (const dir of [workDir, outputDir, releaseDir]) {
     const safe = safeJoinUnderRoot(options.config.outputsRoot, path.relative(options.config.outputsRoot, dir));
     if (!safe.ok) {
       return {
@@ -148,7 +154,7 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
         return {
           jobId: job.id,
           status: 'failed',
-          outputs,
+          outputs: narration ? [] : outputs,
           log: [...log, `spawn error: ${(err as Error).message}`],
           errorMessage: (err as Error).message,
           errorCategory: 'ffmpeg_failed'
@@ -158,7 +164,7 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
         return {
           jobId: job.id,
           status: 'failed',
-          outputs,
+          outputs: narration ? [] : outputs,
           log: [...log, `${stage.stage} exited with code ${result.code}`, result.stderr.slice(0, 4096)],
           errorMessage: `${stage.stage} exited with code ${result.code}`,
           errorCategory: 'ffmpeg_failed'
@@ -190,7 +196,25 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
       await fsImpl.writeFile(absolutePath, job.productionNotes);
       outputs.push({ profile: 'Production notes', absolutePath, width: 0, height: 0, durationSeconds: 0 });
     }
-    log.push(`completed ${outputs.length} export(s)`);
-    return { jobId: job.id, status: 'completed', outputs, log };
+    if (!narration) {
+      log.push(`completed ${outputs.length} export(s)`);
+      return { jobId: job.id, status: 'completed', outputs, log };
+    }
+
+    const quality = await verifyAutonomousExports(outputs, job.plan.shortClips.length, narration, options.config, spawnFn);
+    if (!quality.passed) {
+      const summary = quality.checks.flatMap(({ profile, issues }) => issues.map((issue) => `${profile}: ${issue}`)).join(' ');
+      return { jobId: job.id, status: 'rejected', outputs: [], log, quality,
+        errorMessage: summary, errorCategory: 'quality_failed' };
+    }
+    const receiptPath = path.join(outputDir, `${job.scope.baseFilename}.quality-report.json`);
+    await fsImpl.writeFile(receiptPath, JSON.stringify(quality, null, 2) + '\n');
+    outputs.push({ profile: 'Quality report', absolutePath: receiptPath, width: 0, height: 0, durationSeconds: 0 });
+    await fs.mkdir(path.dirname(releaseDir), { recursive: true });
+    await fs.rename(outputDir, releaseDir);
+    log.push(`verified and released ${outputs.length} export(s)`);
+    return { jobId: job.id, status: 'completed', outputs: outputs.map((output) => ({
+      ...output, absolutePath: path.join(releaseDir, path.basename(output.absolutePath))
+    })), log, quality };
   }
 }

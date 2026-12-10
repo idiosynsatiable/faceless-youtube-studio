@@ -14,6 +14,7 @@ function contentType(filename: string): string {
   if (filename.endsWith('.vtt')) return 'text/vtt';
   if (filename.endsWith('.txt')) return 'text/plain; charset=utf-8';
   if (filename.endsWith('.png')) return 'image/png';
+  if (filename.endsWith('.json')) return 'application/json; charset=utf-8';
   return 'application/octet-stream';
 }
 

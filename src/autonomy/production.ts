@@ -209,11 +209,12 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
         await defer(progress.publishers < options.autonomy.minSourceCount ? 'insufficient_publications' : 'insufficient_claim_support');
         continue;
       }
-      const episode = await draftEpisode(ask, candidate, evidence, Math.min(10, options.autonomy.maxVisuals)).catch(() => null);
-      if (!episode) {
-        await defer(episode === null ? 'provider_unavailable' : 'editorial_review');
+      const reviewed = await draftEpisode(ask, candidate, evidence, Math.min(10, options.autonomy.maxVisuals)).catch(() => null);
+      if (!reviewed) {
+        await defer(reviewed === null ? 'provider_unavailable' : 'editorial_review');
         continue;
       }
+      const { episode, editorial } = reviewed;
       const script = episode.scenes.map((scene) => scene.narration).join('\n\n');
       const compliance = runCompliance({
         scriptText: script, metadata: { title: episode.title, description: episode.description, tags: [] },
@@ -242,7 +243,7 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
       const design = await writeEpisodeArtwork(dir, episode.scenes, dependencies);
       const record: EpisodeRecord = {
         jobId: id, topic: candidate.topic, title: episode.title, lane: candidate.lane, audience: candidate.audience,
-        score: candidate.score, createdAt: at, sources: evidence.sources, design
+        score: candidate.score, createdAt: at, sources: evidence.sources, design, editorial
       };
       const result: LatestCycle = { status: 'queued', at, topic: candidate.topic, projectId: id, opportunityScore: candidate.score };
       const accepted = await client.eval(enqueueScript, {

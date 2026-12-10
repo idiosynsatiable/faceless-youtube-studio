@@ -1,4 +1,5 @@
 import AppShell from '@/components/AppShell';
+import YouTubeConnectionPanel from '@/components/YouTubeConnectionPanel';
 import LocalTime from '@/components/LocalTime';
 import { readProductionActivity } from '@/autonomy/production-state';
 import { DEFAULT_INTERESTS, LANES } from '@/autonomy/editorial';
@@ -54,6 +55,7 @@ export default async function AutopilotPage() {
           <p className="text-xs text-ink-300">{config.production.youtubeDataKey ? 'Official YouTube popularity signals enabled.' : 'Discovery uses public web and news coverage.'}</p>
         </section>
       </div>
+      <YouTubeConnectionPanel destination="autopilot" />
       <section className="grid gap-3" aria-labelledby="research-queue">
         <h2 className="text-xl font-semibold" id="research-queue">Research queue</h2>
         <p className="text-sm text-ink-300">Episodes need at least {config.autonomy.minSourceCount} cited publishers and 3 supported claims to render.</p>
@@ -100,9 +102,11 @@ export default async function AutopilotPage() {
               <div className="flex flex-wrap gap-2 text-xs text-ink-300">
                 <span>{LANES[episode.lane].label}</span>
                 <span>·</span><span className="capitalize">{episode.status}</span>
-                <span>·</span><span>Editorial score {episode.score}/100</span>
+                <span>·</span><span>Opportunity score {episode.score}/100</span>
               </div>
               <h3 className="text-lg font-semibold">{episode.title}</h3>
+              {episode.editorial && <p className="text-xs text-ink-300">{episode.editorial.sections} sections fact-checked{episode.editorial.revised && ' · Revised after review'}</p>}
+              {episode.quality?.passed && <p className="text-xs text-ink-300">Export checks passed</p>}
               {episode.audience !== 'general' && <p className="text-sm text-ink-300">Audience label needs review before a YouTube upload.</p>}
               {episode.error && <p className="text-sm text-red-200">{episode.error}</p>}
               <details className="text-sm text-ink-300">

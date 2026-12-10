@@ -38,11 +38,19 @@ A discovery cycle searches each lane once and researches up to two candidates, s
 
 Automatic research stops after three completed passes, and queued research expires after 21 days. Research provider outages delay a retry without consuming an evidence pass. `AUTONOMY_MAX_VISUALS` caps the scene count and image requests per accepted episode. Store provider credentials as secrets and set provider-side caps for billable calls. The controller uses a Redis lease to serialize production and defers new work while the last episode is queued or rendering.
 
-Run `npm run autonomy:once` from a configured container to check one cycle. The existing worker renders the queued output. Open `/autopilot` to preview or download the master, selected Shorts, thumbnail, SRT and production notes. Captions are estimated from each scene's measured speech duration.
+Run `npm run autonomy:once` from a configured container to check one cycle. The editorial review uses retrieved excerpts to check the title, description, thumbnail text and every scene. It gives a draft one revision pass for factual findings. The worker stages the video package and releases it after verifying the required files, codecs, dimensions, duration, decoding, sustained silence or black frames, and caption text and timing bounds. Open `/autopilot` to preview the master and download the Shorts, thumbnail, SRT, production notes and JSON quality report. Captions are estimated from each scene's measured speech duration.
 
 The owner reviews audience designation and disclosure before any upload, including family coverage. The pre-existing publishing controller is selected separately with `AUTONOMY_OUTPUT_MODE=publish` and requires the correct target channel, OAuth, the token encryption key, and authorized publishing settings. This controller remains separate from the Firecrawl production queue.
 
 Run `npm run test:autonomy-smoke` with an empty Redis database at `AUTONOMY_SMOKE_REDIS_URL` to exercise the research and media-provider boundaries with fixtures and to render actual files with FFmpeg.
+
+## Connect a YouTube channel
+
+Use the Google account that owns the channel. Enable YouTube Data API v3 in your Google Cloud project and create a Web application OAuth client. Register the exact Studio callback URI. For the local Compose installation, use `http://localhost:3000/api/youtube/callback`. For an HTTPS deployment, use its public Studio origin followed by `/api/youtube/callback`.
+
+Set `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI`, and a unique `JWT_SECRET` in server secrets. Set `YOUTUBE_TARGET_HANDLE` to the intended channel handle and set `YOUTUBE_TARGET_CHANNEL_ID` to its immutable channel ID for a stricter lock. Apply the database migrations and restart the app. Open Autopilot or Uploads, select **Connect YouTube**, and approve the matching channel in Google. The panel displays the channel name and when Google verified it. If permissions are revoked or the key changes, reconnect.
+
+For an initial end-to-end review, keep the controller in render mode. Download a finished MP4, thumbnail, caption track, and production notes from Autopilot. Open YouTube Studio and upload the video as Private, using the production notes for title, description, and source links. Review the audience designation and synthetic media disclosure in YouTube Studio, wait for processing, and play the private upload to confirm it works.
 
 ## Vercel
 
