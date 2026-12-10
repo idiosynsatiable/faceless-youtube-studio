@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createClient } from 'redis';
+import { runProductionTick } from '../src/autonomy/production';
+import { readProductionActivity } from '../src/autonomy/production-state';
+import { loadConfig } from '../src/lib/config';
+import { runWorkerLoop } from '../src/worker/index';
+import { createRedisQueueAdapter } from '../src/worker/queue';
+
+async function main() {
+  const url = process.env.AUTONOMY_SMOKE_REDIS_URL ?? 'redis://127.0.0.1:6379/8';
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'faceless-autonomy-'));
+  const redis = createClient({ url });
+  redis.on('error', (error) => console.error(error.message));
+  await redis.connect();
+  const existing = await redis.dbSize();
+  assert.equal(existing, 0, 'The autonomy smoke needs an empty, isolated Redis database.');
+  const options = loadConfig();
+  options.autonomy.enabled = true;
+  options.autonomy.minSourceCount = 2;
+  options.autonomy.shortsPerVideo = 2;
+  options.production.firecrawlKey = 'fixture';
+  options.production.outputMode = 'render';
+  options.production.voice = 'offline';
+  options.production.design = 'images';
+  options.production.runwayKey = 'fixture';
+  options.production.maxVideoClips = 1;
+  options.ai.enabled = true;
+  options.redisUrl = url;
+
+  const ffmpeg = process.env.FFMPEG_BINARY ?? '/usr/bin/ffmpeg';
+  const ffprobe = process.env.FFPROBE_BINARY ?? '/usr/bin/ffprobe';
+  const video = await fs.readFile(await fixture('reference.mp4', [
+    '-f', 'lavfi', '-i', 'color=c=lime:s=640x360:r=30', '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'
+  ]));
+  const image = await fs.readFile(await fixture('reference.png', [
+    '-f', 'lavfi', '-i', 'color=c=red:s=640x360', '-frames:v', '1', '-threads', '1'
+  ]));
+
+  async function fixture(name: string, args: string[]) {
+    const file = path.join(root, name);
+    execFileSync(ffmpeg, ['-y', '-loglevel', 'error', ...args, file]);
+    return file;
+  }
+
+  const sources = [
+    'The planetarium mounted its new telescope on an open viewing terrace for evening visitors.',
+    'Educators will use a light model so families can compare the apparent phases of the Moon.',
+    'The astronomy program includes a hands-on demonstration explaining why the same object looks different from several positions.'
+  ];
+  const pages = [
+    { title: 'Planetarium announcement', url: 'https://science-museum.org/announcements/terrace', publisher: 'science-museum.org', description: sources[0], text: sources.join(' ') },
+    { title: 'Guide to the Moon exhibit', url: 'https://city-science.org/visit/lunar-phases', publisher: 'city-science.org', description: sources[1], text: sources.slice(1).join(' ') }
+  ];
+  const episode = {
+    title: 'What a terrace telescope can teach us about the Moon',
+    description: 'A visit to a new telescope exhibit, with a hands-on way to think about the phases of the Moon.',
+    thumbnailText: 'The Moon up close',
+    shorts: [2, 4],
+    scenes: [
+      { heading: 'The open terrace', motion: 'push-in', claimIds: ['C1'], visual: 'A telescope on a stylized rooftop at night', narration: 'A new telescope is waiting on an open terrace at the planetarium. Evening visitors can look up together. Before we peek through the telescope, imagine looking at the same object from different places around a room.' },
+      { heading: 'The light model', motion: 'pull-back', claimIds: ['C2'], visual: 'A round model with a single warm lamp and arrows', narration: 'Here is the light model that educators will use to compare the phases of the Moon. See the round object next to the lamp. Move your imaginary seat and think about what part of it you can see.' },
+      { heading: 'Try a new angle', motion: 'push-in', claimIds: ['C3'], visual: 'Simple overhead diagram with different viewing seats', narration: 'The hands-on demonstration lets visitors compare views of the same object from several positions. Think about how slowly you might circle it to see what changes. Try looking at it from another angle before looking back at the telescope.' },
+      { heading: 'A question to take home', motion: 'still', claimIds: ['C2', 'C3'], visual: 'Simple luminous circle over an open notebook', narration: 'Next time you look up, remember the light model and the different seats around it. What seems different when you move even though the object stays the same? That question is the observation the museum demonstration invites you to make.' }
+    ]
+  };
+  let asks = 0;
+  let images = 0;
+  let clips = 0;
+  const deps = {
+    options,
+    inputRoot: path.join(root, 'inputs'),
+    search: async (query: string, params: { evidence?: boolean }) => {
+      if (params.evidence) return pages;
+      assert.ok(query.length > 0);
+      return pages.map(({ text: _text, ...page }) => page);
+    },
+    demand: async () => [],
+    ask: async (prompt: string) => {
+      asks++;
+      if (prompt.startsWith('Select timely')) return { candidates: [{
+        topic: 'The planetarium Moon telescope exhibit', lane: 'family',
+        angle: 'How the new terrace telescope turns the phases into a hands-on question',
+        audience: 'uncertain', signalIds: ['S4-1', 'S4-2'], demandVideoIds: ['invented'], relevance: 95, timeliness: 94
+      }] };
+      if (prompt.startsWith('Extract three')) {
+        return { claims: [
+          ...sources.map((claim, index) => ({ claim, evidence: claim, sourceId: index === 0 ? 'P1' : 'P2' })),
+          { claim: 'This invented quote must never be printed.', evidence: 'This invented quote must never be printed.', sourceId: 'P2' }
+        ] };
+      }
+      if (prompt.startsWith('Write an original')) return episode;
+      if (prompt.startsWith('Review this drafted')) return { supported: true, audienceSafe: true, originalVisuals: true };
+      throw new Error('Unexpected editorial prompt');
+    },
+    image: async () => { images++; if (images === 3) throw new Error('Image provider unavailable for this shot'); return image; },
+    animate: async () => { clips++; return video; }
+  };
+
+  let worker: Promise<void> | undefined;
+  const quit = { aborted: false };
+  try {
+    const result = await runProductionTick(deps);
+    assert.equal(result.status, 'queued', JSON.stringify(result));
+    assert.equal(asks, 4);
+    assert.equal(images, 4);
+    assert.equal(clips, 1);
+    const pending = await runProductionTick(deps);
+    assert.equal(pending.status, 'skipped');
+    assert.match(pending.reason || '', /previous episode/);
+    assert.equal(images, 4, 'cadence must stop new media work before calling providers');
+
+    const inputs = path.join(root, 'inputs');
+    const exports = path.join(root, 'exports');
+    worker = runWorkerLoop({
+      adapter: createRedisQueueAdapter(url), shutdownSignal: quit,
+      config: { inputsAllowlist: [inputs], outputsRoot: exports, ffmpegBinary: ffmpeg, ffprobeBinary: ffprobe, concurrency: 1, jobTimeoutMs: 90_000 },
+      log: () => {}
+    });
+    const deadline = Date.now() + 150_000;
+    let completed;
+    while (Date.now() < deadline) {
+      const state = (await readProductionActivity(url)).episodes[0];
+      if (state?.status === 'failed' || state?.status === 'rejected') {
+        const raw = await redis.hGet('faceless:jobs:result', state.jobId);
+        throw new Error(raw ?? state.error);
+      }
+      if (state?.status === 'completed') { completed = state; break; }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    assert.ok(completed, 'autonomous render timed out');
+    assert.equal(completed.lane, 'family');
+    assert.equal(completed.audience, 'uncertain');
+    assert.equal(completed.sources.length, 2);
+    assert.deepEqual(completed.design, { images: 3, clips: 1 });
+    const exportsByName = new Map(completed.outputs.map((item) => [item.profile, item]));
+    const master = exportsByName.get('YouTube long-form 16:9');
+    const short = exportsByName.get('YouTube Short 1 9:16');
+    const second = exportsByName.get('YouTube Short 2 9:16');
+    const thumb = exportsByName.get('Thumbnail still');
+    const captions = exportsByName.get('Caption track');
+    const notes = exportsByName.get('Production notes');
+    assert.ok(master && short && second && thumb && captions && notes);
+    function streams(filename: string) {
+      return JSON.parse(execFileSync(ffprobe,
+        ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,width,height', '-of', 'json', filename], { encoding: 'utf8' })).streams;
+    }
+    assert.deepEqual(streams(master.absolutePath).map((track: { codec_name: string }) => track.codec_name), ['h264', 'aac']);
+    assert.ok(streams(short.absolutePath).some((track: { width: number; height: number }) => track.width === 1080 && track.height === 1920));
+    assert.ok(streams(thumb.absolutePath).some((track: { width: number; height: number }) => track.width === 1280 && track.height === 720));
+    const sample = (file: string) => execFileSync(ffmpeg, ['-v', 'error', '-ss', '1', '-i', file, '-frames:v', '1',
+      '-vf', 'crop=2:2:(iw-2)/2:(ih-2)/2', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:']);
+    const masterColor = sample(master.absolutePath);
+    const firstShortColor = sample(short.absolutePath);
+    assert.ok(masterColor[1] > 210 && masterColor[0] < 30, 'master starts with the supplied motion clip');
+    assert.ok(firstShortColor[0] > 210 && firstShortColor[1] < 30, 'first Short starts at its selected scene, not the opener');
+    assert.match(await fs.readFile(captions.absolutePath, 'utf8'), /A new telescope is waiting/);
+    const report = await fs.readFile(notes.absolutePath, 'utf8');
+    assert.match(report, /https:\/\/science-museum\.org/);
+    assert.match(report, /Proposed audience · uncertain/);
+    assert.doesNotMatch(report, /invented quote/);
+    assert.match(report, /YouTube chapters\n00:00 The open terrace/);
+    const socket = createServer().listen(0, '127.0.0.1');
+    await once(socket, 'listening');
+    const address = socket.address();
+    assert.ok(address && typeof address === 'object');
+    await new Promise<void>((resolve) => socket.close(() => resolve()));
+    const password = randomBytes(24).toString('base64url');
+    const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1'], {
+      env: { ...process.env, PORT: String(address.port), REDIS_URL: url, STUDIO_ACCESS_PASSWORD: password, WORKER_OUTPUT_ROOT: exports },
+      stdio: 'ignore'
+    });
+    try {
+      const origin = `http://127.0.0.1:${address.port}`;
+      const header = { Authorization: `Basic ${Buffer.from(`owner:${password}`).toString('base64')}` };
+      let health = false;
+      for (let i = 0; i < 30 && !health; i++) {
+        if (app.exitCode !== null) throw new Error(`Studio server exited with code ${app.exitCode}`);
+        health = await fetch(origin + '/api/health', { signal: AbortSignal.timeout(2000) }).then(r => r.ok).catch(() => false);
+        if (!health) await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      assert.ok(health);
+      assert.equal((await fetch(origin + '/autopilot')).status, 401);
+      const dashboard = await fetch(origin + '/autopilot', { headers: header });
+      assert.equal(dashboard.status, 200);
+      const html = await dashboard.text();
+      assert.ok(html.includes(episode.title));
+      assert.ok(html.includes('Production notes'));
+      const downloadPath = '/api/render/files?path=' + encodeURIComponent(path.relative(exports, notes.absolutePath));
+      const notesResponse = await fetch(origin + downloadPath, { headers: header });
+      assert.equal(notesResponse.status, 200);
+      assert.equal(await notesResponse.text(), report);
+    } finally {
+      if (app.exitCode === null) {
+        app.kill('SIGTERM');
+        await once(app, 'exit');
+      }
+    }
+    console.log('Autonomous smoke passed: research and review, provider fallback, queued production, original media, 1080p master, distinct Shorts, captions, thumbnail and source notes. No OAuth or live provider credentials used.');
+  } finally {
+    quit.aborted = true;
+    await worker;
+    await redis.quit();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+void main().catch((error) => { console.error(error); process.exitCode = 1; });

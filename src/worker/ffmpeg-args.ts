@@ -88,12 +88,18 @@ export function buildNormalizeArgs(ctx: BuildContext, plan: AssemblyPlan): Stage
     const out = path.join(ctx.workDir, `scene_${sceneIdx}${NORMALIZED_EXT}`);
     const duration = String(Math.max(1 / 30, scene.durationSeconds));
     const baseScale = scaleFilter(1920, 1080);
-    const videoFilter = input.role === 'thumbnail_still'
-      ? baseScale
-      : `${baseScale},tpad=stop_mode=clone:stop_duration=${duration}`;
+    const still = input.role === 'thumbnail_still';
+    const loopClip = !still && /^shot-\d{2}\.mp4$/.test(path.basename(input.path)) && scene.motion !== undefined;
+    const motion = Math.max(1, Math.round(scene.durationSeconds * 30));
+    const zoom = scene.motion === 'push-in' ? `1+0.07*on/${motion}` :
+      scene.motion === 'pull-back' ? `1.07-0.07*on/${motion}` : null;
+    const picture = still && zoom
+      ? `${baseScale},zoompan=z=${zoom}:x=iw/2-iw/zoom/2:y=ih/2-ih/zoom/2:d=1:s=1920x1080:fps=30`
+      : baseScale;
+    const videoFilter = still || loopClip ? picture : `${baseScale},tpad=stop_mode=clone:stop_duration=${duration}`;
     const args: SafeArg[] = [
       ...localMediaArgs(),
-      ...(input.role === 'thumbnail_still' ? [safeArg('-loop', 'flag'), safeArg('1')] : []),
+      ...(still ? [safeArg('-loop', 'flag'), safeArg('1')] : loopClip ? ['-stream_loop', '-1'] : []),
       ...localInput(input.path, input.role === 'thumbnail_still' ? 'image2,png_pipe,jpeg_pipe,webp_pipe,mjpeg' : 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm'),
       safeArg('-t', 'flag'), safeArg(duration),
       safeArg('-vf', 'flag'), safeArg(videoFilter),
@@ -191,7 +197,7 @@ export function buildExportArgs(ctx: BuildContext, sourcePath: string, profile: 
       stage: 'thumbnail', exportProfile: profile.name, profile, outputPath: out,
       args: [
         ...localMediaArgs(),
-        ...localInput(sourcePath, 'mov,mp4,m4a,3gp,3g2,mj2'), safeArg('-frames:v', 'flag'), safeArg('1'),
+        ...localInput(sourcePath, sourcePath.endsWith('.png') ? 'image2,png_pipe' : 'mov,mp4,m4a,3gp,3g2,mj2'), safeArg('-frames:v', 'flag'), safeArg('1'),
         safeArg('-vf', 'flag'), safeArg(scaleFilter(profile.width, profile.height)),
         safeArg(out)
       ]
@@ -279,8 +285,9 @@ export function buildPipeline(ctx: BuildContext, plan: AssemblyPlan, srtPath?: s
   const totalDuration = plan.timeline.reduce((sum, scene) => sum + scene.durationSeconds, 0);
 
   const baseProfiles = plan.exportProfiles.filter((profile) => profile.aspect !== '9:16');
+  const cover = ctx.inputs.find((asset) => asset.role === 'cover');
   const exportStages: StageArgs[] = baseProfiles.map((profile) => ({
-    ...buildExportArgs(ctx, overlayStage?.outputPath ?? timeline, profile),
+    ...buildExportArgs(ctx, profile.fps === 0 && cover ? cover.path : overlayStage?.outputPath ?? timeline, profile),
     durationSeconds: profile.fps ? totalDuration : 0
   }));
 
@@ -290,7 +297,7 @@ export function buildPipeline(ctx: BuildContext, plan: AssemblyPlan, srtPath?: s
   for (let i = 0; i < shortCount; i += 1) {
     // Each short uses its own timeline segment. Short source videos may yield fewer usable clips.
     const clipDuration = Math.min(plan.shortClips[i].durationSeconds, totalDuration);
-    const start = i * clipDuration;
+    const start = plan.shortClips[i].startSeconds ?? i * clipDuration;
     if (start >= totalDuration || (i > 0 && totalDuration - start < 5)) break;
     exportStages.push(buildShortExportArgs(ctx, timeline, shortProfile, i, start, Math.min(clipDuration, totalDuration - start), srtPath));
   }

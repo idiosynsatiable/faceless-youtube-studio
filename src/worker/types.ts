@@ -6,7 +6,7 @@ export interface AssetInput {
   /** Path the worker reads from. Must resolve inside the inputs allowlist. */
   path: string;
   /** Logical role within the timeline. */
-  role: 'narration' | 'broll' | 'music' | 'sfx' | 'caption_track' | 'thumbnail_still';
+  role: 'narration' | 'broll' | 'music' | 'sfx' | 'caption_track' | 'thumbnail_still' | 'cover';
   /** Documented license for this asset, copied from the storyboard. */
   license: string;
 }
@@ -27,6 +27,7 @@ export interface AssemblyJob {
   enqueuedAt: string;
   /** Optional subtitle text the worker burns in via subtitles filter. */
   subtitlesText?: string;
+  productionNotes?: string;
 }
 
 export type JobOutcomeStatus = 'completed' | 'failed' | 'rejected';

@@ -12,6 +12,7 @@ function contentType(filename: string): string {
   if (filename.endsWith('.jpg') || filename.endsWith('.jpeg')) return 'image/jpeg';
   if (filename.endsWith('.srt')) return 'application/x-subrip';
   if (filename.endsWith('.vtt')) return 'text/vtt';
+  if (filename.endsWith('.txt')) return 'text/plain; charset=utf-8';
   if (filename.endsWith('.png')) return 'image/png';
   return 'application/octet-stream';
 }

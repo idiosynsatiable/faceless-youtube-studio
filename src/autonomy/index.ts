@@ -28,6 +28,7 @@ import { getQueueProducer } from '@/lib/queue-producer';
 import { initializeRedisQueueProducer, shutdownRedisQueueProducer } from '@/queue/redis-bootstrap';
 import { writeGeneratedVisuals } from '@/worker/generated-visuals';
 import { writeNarrationAssets } from '@/worker/narration-assets';
+import { runProductionTick } from './production';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -51,7 +52,7 @@ interface DossierPayload {
 }
 
 export interface AutonomyTickResult {
-  status: 'disabled' | 'skipped' | 'queued';
+  status: 'disabled' | 'skipped' | 'queued' | 'failed';
   reason?: string;
   topic?: string;
   projectId?: string;
@@ -371,6 +372,7 @@ async function createAssets(userId: string, projectId: string, premium: PremiumP
 
 export async function runAutonomyTick(): Promise<AutonomyTickResult> {
   if (!config.autonomy.enabled) return { status: 'disabled', reason: 'AUTONOMY_ENABLED is false' };
+  if (config.production.outputMode === 'render') return runProductionTick();
   if (!config.ai.enabled) return { status: 'skipped', reason: 'OPENAI_API_KEY is not configured' };
   if (!config.youtube.enabled) return { status: 'skipped', reason: 'YouTube OAuth client is not configured' };
   if (!process.env.REDIS_URL) return { status: 'skipped', reason: 'REDIS_URL is not configured' };
@@ -530,8 +532,8 @@ export async function runAutonomyTick(): Promise<AutonomyTickResult> {
 }
 
 export async function runAutonomyLoop(): Promise<void> {
-  const bootstrap = await initializeRedisQueueProducer();
-  if (!bootstrap.ok && bootstrap.reason !== 'no_redis_url') {
+  const bootstrap = config.production.outputMode === 'publish' ? await initializeRedisQueueProducer() : null;
+  if (bootstrap && !bootstrap.ok && bootstrap.reason !== 'no_redis_url') {
     log(`Redis queue bootstrap failed (${bootstrap.reason}): ${bootstrap.message ?? ''}`);
   }
   const controller = new AbortController();
@@ -561,7 +563,19 @@ export async function runAutonomyLoop(): Promise<void> {
 const invokedAs = process.argv[1] ? path.resolve(process.argv[1]) : '';
 const thisModule = path.resolve(fileURLToPath(import.meta.url));
 if (invokedAs && invokedAs === thisModule) {
-  runAutonomyLoop().catch((err) => {
+  const operation = process.argv.includes('--once')
+    ? (async () => {
+        try {
+          if (config.production.outputMode === 'publish') await initializeRedisQueueProducer();
+          const result = await runAutonomyTick();
+          process.stdout.write(`${JSON.stringify(result)}\n`);
+          if (result.status === 'failed') process.exitCode = 1;
+        } finally {
+          await shutdownRedisQueueProducer();
+        }
+      })()
+    : runAutonomyLoop();
+  operation.catch((err) => {
     process.stderr.write(`[autonomy] fatal: ${err instanceof Error ? err.stack ?? err.message : String(err)}\n`);
     process.exit(1);
   });

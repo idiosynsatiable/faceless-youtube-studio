@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { AUTONOMOUS_WORKSPACE_ID } from '@/lib/render-input';
 import { safeFilename } from '@/lib/security';
 import { safeJoinUnderRoot } from '@/worker/path-allowlist';
 
@@ -91,6 +92,10 @@ export async function POST(request: Request) {
   });
   if (!parsed.success) {
     return NextResponse.json({ error: 'invalid_input', details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  if (parsed.data.userId === AUTONOMOUS_WORKSPACE_ID) {
+    return NextResponse.json({ error: 'reserved_workspace' }, { status: 403 });
   }
 
   const file = form.get('file');

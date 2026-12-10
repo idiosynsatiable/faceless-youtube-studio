@@ -16,7 +16,6 @@ export interface RuntimeConfig {
     imageModel: string;
     ttsModel: string;
     ttsVoice: string;
-    videoModel: string;
   };
   autonomy: {
     enabled: boolean;
@@ -33,8 +32,17 @@ export interface RuntimeConfig {
     shortsPerVideo: number;
     uploadShorts: boolean;
     shortsSpacingHours: number;
-    soraEnabled: boolean;
-    maxSoraClips: number;
+  };
+  production: {
+    outputMode: 'render' | 'publish';
+    firecrawlKey: string;
+    youtubeDataKey: string;
+    runwayKey: string;
+    maxVideoClips: number;
+    interests: string;
+    region: string;
+    voice: 'offline' | 'openai';
+    design: 'graphics' | 'images';
   };
   stripe: {
     enabled: boolean;
@@ -88,10 +96,9 @@ export function loadConfig(): RuntimeConfig {
       apiKey: aiKey,
       enabled: aiKey.length > 0,
       model: read('OPENAI_AUTONOMY_MODEL', 'gpt-5.1'),
-      imageModel: read('OPENAI_IMAGE_MODEL', 'gpt-image-1'),
+      imageModel: read('OPENAI_IMAGE_MODEL', 'gpt-image-2.5-flare'),
       ttsModel: read('OPENAI_TTS_MODEL', 'tts-1-hd'),
-      ttsVoice: read('OPENAI_TTS_VOICE', 'onyx'),
-      videoModel: read('OPENAI_VIDEO_MODEL', 'sora-2-pro')
+      ttsVoice: read('OPENAI_TTS_VOICE', 'onyx')
     },
     autonomy: {
       enabled: readBool('AUTONOMY_ENABLED', false),
@@ -107,9 +114,18 @@ export function loadConfig(): RuntimeConfig {
       maxVisuals: readInt('AUTONOMY_MAX_VISUALS', 6, 3, 12),
       shortsPerVideo: readInt('AUTONOMY_SHORTS_PER_VIDEO', 2, 0, 4),
       uploadShorts: readBool('AUTONOMY_UPLOAD_SHORTS', true),
-      shortsSpacingHours: readInt('AUTONOMY_SHORTS_SPACING_HOURS', 6, 1, 48),
-      soraEnabled: readBool('AUTONOMY_SORA_ENABLED', false),
-      maxSoraClips: readInt('AUTONOMY_MAX_SORA_CLIPS', 1, 0, 3)
+      shortsSpacingHours: readInt('AUTONOMY_SHORTS_SPACING_HOURS', 6, 1, 48)
+    },
+    production: {
+      outputMode: read('AUTONOMY_OUTPUT_MODE') === 'publish' ? 'publish' : 'render',
+      firecrawlKey: read('FIRECRAWL_API_KEY').trim(),
+      youtubeDataKey: read('YOUTUBE_DATA_API_KEY').trim(),
+      runwayKey: read('RUNWAY_API_KEY').trim(),
+      maxVideoClips: readInt('AUTONOMY_MAX_VIDEO_CLIPS', 0, 0, 2),
+      interests: read('AUTONOMY_INTERESTS').trim().slice(0, 400),
+      region: /^[a-z]{2}$/i.test(read('AUTONOMY_REGION')) ? read('AUTONOMY_REGION').toUpperCase() : 'US',
+      voice: read('AUTONOMY_VOICE') === 'openai' ? 'openai' : 'offline',
+      design: read('AUTONOMY_DESIGN') === 'images' ? 'images' : 'graphics'
     },
     stripe: {
       enabled: stripeSecret.length > 0 && stripeWebhook.length > 0,

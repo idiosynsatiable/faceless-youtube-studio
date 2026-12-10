@@ -1,7 +1,6 @@
-import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { createClient } from 'redis';
-import { validateInputPath } from '@/worker/path-allowlist';
+import { outputDownloadUrl } from '@/lib/render-downloads';
 import type { JobOutcome } from '@/worker/types';
 
 export const runtime = 'nodejs';
@@ -10,22 +9,15 @@ const STATUS_KEY = 'faceless:jobs:status';
 const RESULT_KEY = 'faceless:jobs:result';
 
 function exposeOutcome(outcome: JobOutcome) {
-  const outputRoot = path.resolve(/* turbopackIgnore: true */ process.env.WORKER_OUTPUT_ROOT ?? '/var/lib/faceless-studio/exports');
   return {
     ...outcome,
-    outputs: outcome.outputs.map((output) => {
-      const validated = validateInputPath(output.absolutePath, [outputRoot]);
-      const relativePath = validated.ok && validated.resolved
-        ? path.relative(outputRoot, validated.resolved).split(path.sep).join('/')
-        : null;
-      return {
-        profile: output.profile,
-        width: output.width,
-        height: output.height,
-        durationSeconds: output.durationSeconds,
-        downloadUrl: relativePath ? `/api/render/files?path=${encodeURIComponent(relativePath)}` : null
-      };
-    })
+    outputs: outcome.outputs.map((output) => ({
+      profile: output.profile,
+      width: output.width,
+      height: output.height,
+      durationSeconds: output.durationSeconds,
+      downloadUrl: outputDownloadUrl(output.absolutePath)
+    }))
   };
 }
 

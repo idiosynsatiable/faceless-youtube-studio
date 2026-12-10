@@ -15,6 +15,7 @@
     "test": "vitest run",
     "package:quick-cut": "node scripts/package-quick-cut.mjs",
     "test:watch": "vitest",
+    "test:autonomy-smoke": "node --import tsx scripts/autonomous-production-smoke.ts",
     "test:ffmpeg-smoke": "node --import tsx scripts/ffmpeg-render-smoke.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
@@ -23,6 +24,7 @@
     "scan:placeholders": "bash scripts/scan-placeholders.sh",
     "verify": "bash scripts/verify-studio.sh",
     "worker": "node --import tsx src/worker/index.ts",
+    "autonomy:once": "node --import tsx src/autonomy/index.ts --once",
     "autonomy": "node --import tsx src/autonomy/index.ts",
     "runner": "node --import tsx src/runner/index.ts",
     "test:studio-smoke": "node scripts/studio-render-smoke.mjs"

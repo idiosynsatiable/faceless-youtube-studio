@@ -185,6 +185,11 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
       outputs.push({ profile: 'Caption track', absolutePath, width: 0, height: 0, durationSeconds: 0 });
     }
 
+    if (job.productionNotes) {
+      const absolutePath = path.join(outputDir, `${job.scope.baseFilename}.production-notes.txt`);
+      await fsImpl.writeFile(absolutePath, job.productionNotes);
+      outputs.push({ profile: 'Production notes', absolutePath, width: 0, height: 0, durationSeconds: 0 });
+    }
     log.push(`completed ${outputs.length} export(s)`);
     return { jobId: job.id, status: 'completed', outputs, log };
   }

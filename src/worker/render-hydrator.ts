@@ -38,6 +38,14 @@ function inferRole(filename: string): AssetInput['role'] | undefined {
   }
 }
 
+function clock(seconds: number): string {
+  const total = Math.floor(seconds + .0001);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const time = `${String(minutes).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  return hours ? `${hours}:${time}` : time;
+}
+
 export async function hydrateRenderRequest(
   request: RenderJobRequest,
   deps: RenderHydratorDeps
@@ -94,14 +102,22 @@ export async function hydrateRenderRequest(
   if (request.script) {
     generatedDir = path.join(projectDir, `.script-${request.id}`);
     try {
+      const directed = request.autonomousPlan;
+      const selectedVisuals = directed?.scenes.map((_, index) => {
+        const shot = `shot-${String(index + 1).padStart(2, '0')}`;
+        return inputs.find((asset) => path.basename(asset.path, '.mp4') === shot && asset.role === 'broll') ??
+          inputs.find((asset) => path.basename(asset.path, '.png') === shot && asset.role === 'thumbnail_still');
+      });
       const { assets, sceneDurations } = await createScriptAssets(
-        { ...request, script: request.script }, generatedDir, !hasVisual, deps.config
+        { ...request, script: request.script }, generatedDir, !hasVisual, deps.config, selectedVisuals
       );
-      inputs.unshift(...assets);
+      if (directed) inputs.splice(0, inputs.length, ...assets);
+      else inputs.unshift(...assets);
       plan.timeline = sceneDurations.map((durationSeconds, index) => ({
         sceneIndex: index + 1,
         durationSeconds: Math.ceil(durationSeconds * 30) / 30,
-        transition: 'cut'
+        transition: 'cut',
+        motion: directed?.scenes[index]?.motion
       }));
     } catch (error) {
       await fs.rm(generatedDir, { recursive: true, force: true }).catch(() => undefined);
@@ -113,6 +129,42 @@ export async function hydrateRenderRequest(
     plan.shortClips = plan.shortClips.map((clip) => ({ ...clip, durationSeconds }));
   }
 
+  let productionNotes = request.autonomousPlan?.notes;
+  if (request.autonomousPlan) {
+    const maxSeconds = request.shortDurationSeconds ?? 30;
+    const sceneStarts = [0];
+    for (const scene of plan.timeline) sceneStarts.push(sceneStarts.at(-1)! + scene.durationSeconds);
+    const used: { start: number; end: number }[] = [];
+    const clips: typeof plan.shortClips = [];
+    const starts = [...new Set(request.autonomousPlan.shorts)];
+    for (const number of starts) {
+      if (clips.length >= request.shortsCount) break;
+      const start = sceneStarts[number - 1];
+      if (start === undefined) continue;
+      // End at a full scene when it fits. Otherwise bound the clip at the requested maximum.
+      const nextStart = starts.filter((index) => index > number).map((index) => sceneStarts[index - 1]).sort((a, b) => a - b)[0];
+      const limit = Math.min(start + maxSeconds, nextStart ?? sceneStarts.at(-1)!);
+      const end = sceneStarts.filter((point) => point >= start + Math.min(10, maxSeconds * .7) && point <= limit + .0001).at(-1) ?? limit;
+      if (end - start < 8 || used.some((clip) => start < clip.end - .005 && end > clip.start + .005)) continue;
+      used.push({ start, end });
+      clips.push({ source: `scene_${number}`, startSeconds: start, durationSeconds: end - start, profile: 'YouTube Shorts 9:16' });
+    }
+    plan.shortClips = clips;
+    const anchors = [{ start: 0, title: request.autonomousPlan.scenes[0].heading }];
+    const end = Math.floor(sceneStarts.at(-1)! + .0001);
+    for (const [index, scene] of request.autonomousPlan.scenes.entries()) {
+      const start = Math.floor(sceneStarts[index] + .0001);
+      if (start - anchors.at(-1)!.start >= 10 && end - start >= 10) anchors.push({ start, title: scene.heading });
+    }
+    if (anchors.length >= 3) {
+      productionNotes += '\n\nYouTube chapters\n' + anchors.map(({ start, title }) => `${clock(start)} ${title}`).join('\n');
+    }
+    if (clips.length) {
+      productionNotes += '\n\nShort source ranges\n' + clips.map((clip, index) =>
+        `Short ${index + 1} · ${clock(clip.startSeconds!)} – ${clock(clip.startSeconds! + clip.durationSeconds)} · ${clip.source.replace('_', ' ')}`
+      ).join('\n');
+    }
+  }
   return {
     ok: true,
     generatedDir,
@@ -125,6 +177,7 @@ export async function hydrateRenderRequest(
       },
       plan,
       inputs,
+      productionNotes,
       enqueuedAt: request.enqueuedAt
     }
   };

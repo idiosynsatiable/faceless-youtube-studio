@@ -45,3 +45,6 @@ jobs:
           NEXT_PUBLIC_APP_URL: http://localhost:3000
       - name: Production Studio render smoke
         run: npm run test:studio-smoke
+
+      - name: Autonomous research and render smoke
+        run: npm run test:autonomy-smoke

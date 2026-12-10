@@ -16,7 +16,31 @@ Use the existing `web` service with one replica and the repository's root `Docke
 - Drain any previously active standalone media worker before cutting over. Only a worker with access to the same volume should consume the render queue.
 - Verify a private local render and download from `/studio` after the deploy. Back up the media volume and database. Restoring just the database does not restore video assets.
 
-Keep `AUTONOMY_ENABLED=false` while verifying the render workflow. The optional automation requires an OpenAI key, a Google OAuth client and callback, a connected target channel, and an OAuth token encryption key. Check these on the deployment before enabling a private test cycle. Upload media to YouTube only after authorizing the target channel and the desired publishing mode.
+Keep `AUTONOMY_ENABLED=false` while verifying the render workflow. Configure the render controller below when ready.
+
+## Autonomous production
+
+The controller can create videos on a schedule using four lanes. The lanes cover configured interests, mainstream news and culture, creator and social trends, and family entertainment. Firecrawl retrieves public news and web search results. For selected topics, the controller requests article text and checks claim excerpts against that text before writing scenes. Direct social posts can suggest a topic but cannot corroborate material claims. Audience-fit scores use the available signals and are editorial estimates.
+
+| Setting | Purpose |
+| --- | --- |
+| `AUTONOMY_ENABLED=true` | Start the scheduled controller in the app container. Disabled by default. |
+| `AUTONOMY_OUTPUT_MODE=render` | Produce files for the Autopilot page and the shared media volume. This is the default mode. |
+| `FIRECRAWL_API_KEY` and `OPENAI_API_KEY` | Required for discovery, evidence retrieval, script, and editorial review. |
+| `YOUTUBE_DATA_API_KEY` | Optional public YouTube popularity chart data. YouTube OAuth is unnecessary for render mode. |
+| `AUTONOMY_INTERESTS` and `AUTONOMY_REGION` | Override the default interests and U.S. region. Use a short comma-separated interests list. |
+| `AUTONOMY_DESIGN=graphics` | Render original motion cards and a dedicated thumbnail locally. Set `images` to generate scene illustrations with the configured image provider. |
+| `AUTONOMY_VOICE=offline` | Use the included English voice. `openai` enables provider narration with offline fallback. |
+| `RUNWAY_API_KEY` and `AUTONOMY_MAX_VIDEO_CLIPS` | Optional image-to-video. Use image design and set the cap to 1 or 2. Provider failure leaves the original illustration in place. |
+| `AUTONOMY_INTERVAL_MINUTES`, `AUTONOMY_MAX_UPLOADS_PER_DAY`, `AUTONOMY_MIN_HOURS_BETWEEN_UPLOADS` | Control cadence and the rolling daily production-attempt budget. |
+
+A discovery cycle searches each lane once and researches up to two candidates. `AUTONOMY_MAX_VISUALS` caps the scene count and image requests per accepted episode. Store provider credentials as secrets and set provider-side caps for billable calls. The controller uses a Redis lease to serialize production and defers new work while the last episode is queued or rendering.
+
+Run `npm run autonomy:once` from a configured container to check one cycle. The existing worker renders the queued output. Open `/autopilot` to preview or download the master, selected Shorts, thumbnail, SRT and production notes. Captions are estimated from each scene's measured speech duration.
+
+The owner reviews audience designation and disclosure before any upload, including family coverage. The pre-existing publishing controller is selected separately with `AUTONOMY_OUTPUT_MODE=publish` and requires the correct target channel, OAuth, the token encryption key, and authorized publishing settings. This controller remains separate from the Firecrawl production queue.
+
+Run `npm run test:autonomy-smoke` with an empty Redis database at `AUTONOMY_SMOKE_REDIS_URL` to exercise the research and media-provider boundaries with fixtures and to render actual files with FFmpeg.
 
 ## Vercel
 

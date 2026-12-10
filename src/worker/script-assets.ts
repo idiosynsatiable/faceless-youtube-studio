@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { RenderJobRequest } from '@/lib/queue-producer';
 import type { AssetInput, WorkerConfig } from './types';
 import { realSpawn } from './spawn';
+import { generateNarration } from '@/lib/openai-media';
 
 const PALETTES = {
   'cinematic-clean': ['0x101B2A', '0xD4AE6B'],
@@ -34,10 +35,13 @@ export async function createScriptAssets(
   request: RenderJobRequest & { script: string },
   workDir: string,
   createVisuals: boolean,
-  config: WorkerConfig
+  config: WorkerConfig,
+  existingVisuals: (AssetInput | undefined)[] = []
 ): Promise<{ assets: AssetInput[]; sceneDurations: number[] }> {
   const words = request.script.split(/\s+/).filter(Boolean);
-  const sceneCount = Math.min(request.storyboardScenes, Math.max(1, Math.ceil(words.length / 28)), 16);
+  const directed = request.autonomousPlan;
+  const sceneCount = directed?.scenes.length ??
+    Math.min(request.storyboardScenes, Math.max(1, Math.ceil(words.length / 28)), 16);
   const assets: AssetInput[] = [];
   const sceneDurations: number[] = [];
   const subtitles: string[] = [];
@@ -53,12 +57,36 @@ export async function createScriptAssets(
 
   await fs.mkdir(workDir, { recursive: true });
   const [background, accent] = PALETTES[request.style];
+
+  if (directed) {
+    await fs.writeFile(path.join(workDir, 'cover.txt'), linesOf(directed.thumbnailText.split(/\s+/), 16).join('\n'));
+    const filters = [
+      `drawbox=x=68:y=76:w=1144:h=568:color=${accent}:t=5`,
+      `drawbox=x=112:y=118:w=145:h=8:color=${accent}:t=fill`,
+      'drawtext=textfile=cover.txt:expansion=none:fontcolor=white:fontsize=92:line_spacing=12:x=(w-tw)/2:y=(h-th)/2'
+    ];
+    await ffmpeg(['-f', 'lavfi', '-i', `color=c=${background}:s=1280x720`, '-vf', filters.join(','), '-frames:v', '1', '-threads', '1', 'cover.png']);
+    assets.push({ path: path.join(workDir, 'cover.png'), role: 'cover', license: 'studio-generated' });
+  }
   for (let index = 0; index < sceneCount; index += 1) {
-    const sceneWords = words.slice(Math.floor(index * words.length / sceneCount), Math.floor((index + 1) * words.length / sceneCount));
+    const scene = directed?.scenes[index];
+    const sceneWords = scene?.narration.split(/\s+/).filter(Boolean) ??
+      words.slice(Math.floor(index * words.length / sceneCount), Math.floor((index + 1) * words.length / sceneCount));
     const file = `scene-${index}`;
     const audio = `${file}.wav`;
     await fs.writeFile(path.join(workDir, `${file}.txt`), sceneWords.join(' '));
-    await ffmpeg(['-f', 'lavfi', '-i', `flite=textfile=${file}.txt:voice=slt`, '-c:a', 'pcm_s16le', audio]);
+    if (directed?.voice === 'openai') {
+      const raw = `${file}-voice.wav`;
+      try {
+        await fs.writeFile(path.join(workDir, raw), await generateNarration(sceneWords.join(' ')));
+        await ffmpeg(['-protocol_whitelist', 'file', '-format_whitelist', 'wav', '-i', raw, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', audio]);
+      } catch {
+        // Provider outage falls back to the installed offline voice, keeping the production render usable.
+        await ffmpeg(['-f', 'lavfi', '-i', `flite=textfile=${file}.txt:voice=slt`, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', audio]);
+      }
+    } else {
+      await ffmpeg(['-f', 'lavfi', '-i', `flite=textfile=${file}.txt:voice=slt`, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', audio]);
+    }
     const probe = await realSpawn(
       config.ffprobeBinary ?? path.join(path.dirname(config.ffmpegBinary), 'ffprobe'),
       ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', audio],
@@ -72,15 +100,17 @@ export async function createScriptAssets(
     sceneDurations.push(seconds);
     const cueCount = Math.ceil(sceneWords.length / 8);
     for (let cue = 0; cue < cueCount; cue += 1) {
-      const start = elapsed + seconds * cue / cueCount;
-      const end = elapsed + seconds * (cue + 1) / cueCount;
+      const start = elapsed + seconds * cue * 8 / sceneWords.length;
+      const end = elapsed + seconds * Math.min((cue + 1) * 8, sceneWords.length) / sceneWords.length;
       const caption = sceneWords.slice(cue * 8, (cue + 1) * 8).join(' ');
       subtitles.push(`${subtitles.length + 1}\n${timestamp(start)} --> ${timestamp(end)}\n${caption}\n`);
     }
     elapsed += seconds;
 
-    if (createVisuals) {
-      const heading = linesOf(request.title.split(/\s+/), 20).slice(0, 3).join('\n');
+    if (directed && existingVisuals[index]) {
+      assets.push(existingVisuals[index]!);
+    } else if (directed || createVisuals) {
+      const heading = linesOf((scene?.heading ?? request.title).split(/\s+/), 20).slice(0, 3).join('\n');
       const excerpt = linesOf(sceneWords.slice(0, 12), 27).slice(0, 4).join('\n');
       await fs.writeFile(path.join(workDir, 'heading.txt'), heading);
       await fs.writeFile(path.join(workDir, 'excerpt.txt'), excerpt);

@@ -32,10 +32,11 @@ export function parseJsonObject<T>(text: string): T {
 export async function requestJson<T>(prompt: string, options: { webSearch?: boolean; fetchImpl?: OpenAIFetch } = {}): Promise<T> {
   if (!config.ai.enabled) throw new Error('OPENAI_API_KEY is not configured');
   const fetchImpl = options.fetchImpl ?? fetch;
-  const body: Record<string, unknown> = { model: config.ai.model, input: prompt };
+  const body: Record<string, unknown> = { model: config.ai.model, input: prompt, store: false };
   if (options.webSearch) body.tools = [{ type: 'web_search', search_context_size: 'high' }];
   const res = await fetchImpl(RESPONSES_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(110_000),
     headers: { Authorization: `Bearer ${config.ai.apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });

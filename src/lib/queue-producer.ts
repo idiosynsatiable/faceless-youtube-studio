@@ -1,5 +1,7 @@
 // Queue producer shared by render-only and YouTube publish jobs.
 
+import type { AutonomousRenderPlan } from './render-input';
+
 export type UploadAuthorization = 'user_confirmed' | 'owner_autopilot';
 
 export interface UploadJobRequest {
@@ -22,6 +24,7 @@ export interface RenderJobRequest {
   durationMinutes: number;
   shortsCount: number;
   storyboardScenes: number;
+  autonomousPlan?: AutonomousRenderPlan;
   script?: string;
   shortDurationSeconds?: 15 | 30 | 45 | 60;
   style: 'cinematic' | 'cinematic-clean' | 'punchy' | 'documentary';

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { renderJobInput } from '@/lib/render-input';
+import { AUTONOMOUS_WORKSPACE_ID, renderJobInput } from '@/lib/render-input';
 import {
   getQueueProducer,
   QueueDisabledError,
@@ -20,6 +20,10 @@ export async function POST(request: Request) {
   const parsed = renderJobInput.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: 'invalid_input', details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  if (parsed.data.userId === AUTONOMOUS_WORKSPACE_ID) {
+    return NextResponse.json({ error: 'reserved_workspace' }, { status: 403 });
   }
 
   const job: RenderJobRequest = {

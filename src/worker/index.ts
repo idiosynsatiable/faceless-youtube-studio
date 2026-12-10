@@ -85,7 +85,7 @@ async function renderRequest(
 
   const uploadRequest = request as UploadJobRequest;
   if (uploadRequest.authorization === 'owner_autopilot' &&
-      (!runtimeConfig.autonomy.enabled || uploadRequest.privacyStatus !== runtimeConfig.autonomy.publishMode)) {
+      (!runtimeConfig.autonomy.enabled || runtimeConfig.production.outputMode !== 'publish' || uploadRequest.privacyStatus !== runtimeConfig.autonomy.publishMode)) {
     return {
       jobId: request.id,
       status: 'rejected',
