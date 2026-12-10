@@ -9,7 +9,32 @@ export const QUEUE = 'faceless:jobs:upload';
 export const STATUS = 'faceless:jobs:status';
 export const RESULTS = 'faceless:jobs:result';
 
-export export function productionRedis(url: string) {
+export type LatestCycle = {
+  status: 'disabled' | 'skipped' | 'queued' | 'failed';
+  reason?: string;
+  at: string;
+  topic?: string;
+  projectId?: string;
+  opportunityScore?: number;
+};
+export type EpisodeRecord = {
+  jobId: string;
+  topic: string;
+  title: string;
+  lane: Lane;
+  audience: Candidate['audience'];
+  score: number;
+  createdAt: string;
+  sources: VerifiedResearch['sources'];
+  design: { images: number; clips: number };
+};
+type Outcome = { profile: string; absolutePath: string; width: number; height: number; durationSeconds: number };
+export type ProductionActivity = {
+  latest: LatestCycle | null;
+  episodes: Array<EpisodeRecord & { status: string; outputs: Outcome[]; error?: string }>;
+};
+
+export function productionRedis(url: string) {
   const client = createClient({ url, socket: { connectTimeout: 4000, reconnectStrategy: false }, disableOfflineQueue: true });
   client.on('error', () => {});
   return client;
