@@ -7,75 +7,52 @@ services:
       POSTGRES_PASSWORD: faceless
       POSTGRES_DB: faceless_studio
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - faceless_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U faceless -d faceless_studio"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
-
-  volumes-init:
-    image: alpine:3.20
-    user: "0:0"
+      - "127.0.0.1:6379:6379"
     volumes:
-      - faceless_inputs:/var/lib/faceless-studio/inputs
-      - faceless_exports:/var/lib/faceless-studio/exports
-    command: >-
-      sh -c "mkdir -p /var/lib/faceless-studio/inputs /var/lib/faceless-studio/exports &&
-      chown -R 10001:10001 /var/lib/faceless-studio/inputs /var/lib/faceless-studio/exports &&
-      chmod -R 775 /var/lib/faceless-studio/inputs /var/lib/faceless-studio/exports"
+      - faceless_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
 
   app:
     build: .
+    env_file: .env
     restart: unless-stopped
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
       redis:
-        condition: service_started
-      volumes-init:
-        condition: service_completed_successfully
+        condition: service_healthy
     environment:
       DATABASE_URL: postgresql://faceless:faceless@postgres:5432/faceless_studio
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: change_me_with_secure_local_secret
+      JWT_SECRET: ${JWT_SECRET:-change_me_with_secure_local_secret}
       NEXT_PUBLIC_APP_URL: http://localhost:3000
-      WORKER_INPUT_ALLOWLIST: /var/lib/faceless-studio/inputs
-      WORKER_OUTPUT_ROOT: /var/lib/faceless-studio/exports
+      STUDIO_ACCESS_PASSWORD: ${STUDIO_ACCESS_PASSWORD:?Set a local studio password in .env}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - faceless_inputs:/var/lib/faceless-studio/inputs
-      - faceless_exports:/var/lib/faceless-studio/exports:ro
-
-  worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_started
-      redis:
-        condition: service_started
-      volumes-init:
-        condition: service_completed_successfully
-    environment:
-      DATABASE_URL: postgresql://faceless:faceless@postgres:5432/faceless_studio
-      REDIS_URL: redis://redis:6379
-      WORKER_INPUT_ALLOWLIST: /var/lib/faceless-studio/inputs
-      WORKER_OUTPUT_ROOT: /var/lib/faceless-studio/exports
-      FFMPEG_BINARY: /usr/bin/ffmpeg
-      WORKER_CONCURRENCY: "1"
-      WORKER_JOB_TIMEOUT_MS: "900000"
-    volumes:
-      - faceless_inputs:/var/lib/faceless-studio/inputs:ro
       - faceless_exports:/var/lib/faceless-studio/exports
 
 volumes:
   faceless_pg_data:
+  faceless_redis_data:
   faceless_inputs:
   faceless_exports:

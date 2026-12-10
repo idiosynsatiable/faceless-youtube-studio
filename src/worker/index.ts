@@ -1,6 +1,7 @@
 // Worker entry point: Redis job -> hydrate -> FFmpeg render -> optional YouTube upload.
 
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { config as runtimeConfig } from '@/lib/config';
 import { getPrisma } from '@/lib/db';
@@ -15,6 +16,7 @@ import { hydrateUploadRequest } from './job-hydrator';
 import { hydrateRenderRequest } from './render-hydrator';
 import { planAutonomousShortUploads } from './shorts-publisher';
 import { uploadVideoToYouTube } from './youtube-uploader';
+import { deliverPrivateVideo } from './autopilot-delivery';
 import { createRedisQueueAdapter, unsupportedRedisAdapter, type QueueAdapter } from './queue';
 import type { JobOutcome, WorkerConfig } from './types';
 
@@ -62,6 +64,7 @@ async function renderRequest(
   config: WorkerConfig,
   log: (message: string) => void
 ): Promise<JobOutcome> {
+  if (request.kind === 'autopilot-private-upload') return deliverPrivateVideo(request, config);
   if (isRenderJobRequest(request)) {
     const hydration = await hydrateRenderRequest(request, { config });
     if (!hydration.ok) {
@@ -75,7 +78,23 @@ async function renderRequest(
       };
     }
     log(`render-only job hydrated with ${hydration.job.inputs.length} asset(s)`);
-    return runAssemblyJob(hydration.job, { config });
+    try {
+      return await runAssemblyJob(hydration.job, { config });
+    } finally {
+      if (hydration.generatedDir) await fs.rm(hydration.generatedDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  const uploadRequest = request as UploadJobRequest;
+  if (uploadRequest.authorization === 'owner_autopilot' &&
+      (!runtimeConfig.autonomy.enabled || runtimeConfig.production.outputMode !== 'publish' || uploadRequest.privacyStatus !== runtimeConfig.autonomy.publishMode)) {
+    return {
+      jobId: request.id,
+      status: 'rejected',
+      outputs: [],
+      log: ['autopilot policy changed before execution'],
+      errorMessage: 'Autopilot is disabled or the publishing policy has changed.'
+    };
   }
 
   const prisma = getPrisma();
@@ -90,7 +109,6 @@ async function renderRequest(
     };
   }
 
-  const uploadRequest = request as UploadJobRequest;
   const hydration = await hydrateUploadRequest(uploadRequest, { prisma, config });
   if (!hydration.ok) {
     return {
@@ -340,13 +358,14 @@ export async function runWorkerLoop(options: WorkerLoopOptions = {}): Promise<vo
         await adapter.ack(outcome);
         log(`request ${request.id} completed with ${outcome.outputs.length} output(s)`);
       } else if (outcome.status === 'rejected') {
-        await adapter.nack(request.id, outcome.errorMessage ?? 'rejected', false);
+        await adapter.ack(outcome);
       } else {
-        await adapter.nack(request.id, outcome.errorMessage ?? 'failed', true);
+        if (request.kind === 'render' || request.kind === 'autopilot-private-upload') await adapter.ack(outcome);
+        else await adapter.nack(request.id, outcome.errorMessage ?? 'failed', false);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await adapter.nack(request.id, message, true);
+      await adapter.nack(request.id, message, request.kind === 'render');
       log(`request ${request.id} threw: ${message}`);
     }
   }

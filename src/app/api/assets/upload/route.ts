@@ -1,13 +1,18 @@
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createWriteStream } from 'node:fs';
 import { NextResponse } from 'next/server';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { AUTONOMOUS_WORKSPACE_ID } from '@/lib/render-input';
 import { safeFilename } from '@/lib/security';
 import { safeJoinUnderRoot } from '@/worker/path-allowlist';
 
 export const runtime = 'nodejs';
 
-const MAX_BYTES = 500 * 1024 * 1024;
+const MAX_BYTES = 100 * 1024 * 1024;
 
 type AssetRole = 'narration' | 'broll' | 'music' | 'sfx' | 'caption_track' | 'thumbnail_still';
 
@@ -61,7 +66,7 @@ function inputsRoot(): string {
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean);
-  return path.resolve(list[0] ?? '/var/lib/faceless-studio/inputs');
+  return path.resolve(/* turbopackIgnore: true */ list[0] ?? '/var/lib/faceless-studio/inputs');
 }
 
 function resolveMime(file: File): string {
@@ -70,6 +75,10 @@ function resolveMime(file: File): string {
 }
 
 export async function POST(request: Request) {
+  const contentLength = Number(request.headers.get('Content-Length'));
+  if (contentLength > MAX_BYTES + 64 * 1024) {
+    return NextResponse.json({ error: 'file_too_large', maxBytes: MAX_BYTES }, { status: 413 });
+  }
   let form: FormData;
   try {
     form = await request.formData();
@@ -83,6 +92,10 @@ export async function POST(request: Request) {
   });
   if (!parsed.success) {
     return NextResponse.json({ error: 'invalid_input', details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  if (parsed.data.userId === AUTONOMOUS_WORKSPACE_ID) {
+    return NextResponse.json({ error: 'reserved_workspace' }, { status: 403 });
   }
 
   const file = form.get('file');
@@ -108,12 +121,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'unsafe_path', reason: joined.reason ?? 'unknown' }, { status: 400 });
   }
 
+  const stagingPath = path.join(path.dirname(joined.resolved), `.upload-${randomUUID()}`);
   try {
     await fs.mkdir(path.dirname(joined.resolved), { recursive: true });
-    await fs.writeFile(joined.resolved, Buffer.from(await file.arrayBuffer()));
-  } catch (err) {
+    await pipeline(Readable.fromWeb(file.stream() as import('node:stream/web').ReadableStream<Uint8Array>), createWriteStream(stagingPath, { flags: 'wx', mode: 0o644 }));
+    await fs.rename(stagingPath, joined.resolved);
+  } catch {
+    await fs.rm(stagingPath, { force: true }).catch(() => undefined);
     return NextResponse.json(
-      { error: 'write_failed', detail: err instanceof Error ? err.message : 'unknown filesystem error' },
+      { error: 'write_failed', detail: 'Unable to save this asset.' },
       { status: 500 }
     );
   }

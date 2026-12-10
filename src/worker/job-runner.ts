@@ -1,11 +1,13 @@
 // Job runner for the safe FFmpeg assembly pipeline.
 
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { AssemblyJob, JobOutcome, WorkerConfig } from './types';
 import { validateInputPath, safeJoinUnderRoot } from './path-allowlist';
 import { buildPipeline, UnsafeArgumentError, type StageArgs, type BuiltPipeline } from './ffmpeg-args';
 import { realSpawn, type SpawnFn } from './spawn';
+import { verifyAutonomousExports } from './export-quality';
 
 export interface JobRunnerOptions {
   config: WorkerConfig;
@@ -13,11 +15,13 @@ export interface JobRunnerOptions {
   fsImpl?: {
     mkdir: (p: string, opts: { recursive: boolean }) => Promise<void>;
     writeFile: (p: string, data: string) => Promise<void>;
+    copyFile?: (source: string, destination: string) => Promise<void>;
   };
   defaultSubtitlesText?: string;
 }
 
 const DEFAULT_FS = {
+  copyFile: fs.copyFile,
   mkdir: async (p: string, opts: { recursive: boolean }) => {
     await fs.mkdir(p, opts);
   },
@@ -31,7 +35,7 @@ function workDirFor(config: WorkerConfig, job: AssemblyJob): string {
 }
 
 function outputDirFor(config: WorkerConfig, job: AssemblyJob): string {
-  return path.join(config.outputsRoot, job.scope.userId, job.scope.projectId);
+  return path.join(config.outputsRoot, job.scope.userId, job.scope.projectId, job.id);
 }
 
 export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions): Promise<JobOutcome> {
@@ -68,9 +72,13 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
   }
   log.push(`validated ${validatedInputs.length} asset(s)`);
 
-  const workDir = workDirFor(options.config, job);
-  const outputDir = outputDirFor(options.config, job);
-  for (const dir of [workDir, outputDir]) {
+  const narration = job.qualityNarration;
+  const attempt = narration ? randomUUID() : '';
+  const workRoot = workDirFor(options.config, job);
+  const workDir = attempt ? `${workRoot}-${attempt}` : workRoot;
+  const releaseDir = path.join(outputDirFor(options.config, job), attempt);
+  const outputDir = attempt ? path.join(workDir, 'exports') : releaseDir;
+  for (const dir of [workDir, outputDir, releaseDir]) {
     const safe = safeJoinUnderRoot(options.config.outputsRoot, path.relative(options.config.outputsRoot, dir));
     if (!safe.ok) {
       return {
@@ -86,90 +94,127 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
   await fsImpl.mkdir(workDir, { recursive: true });
   await fsImpl.mkdir(outputDir, { recursive: true });
 
-  const uploadedCaption = validatedInputs.find((input) => input.role === 'caption_track');
-  let captionPath: string;
-  if (uploadedCaption) {
-    captionPath = uploadedCaption.path;
-    log.push(`using uploaded caption track ${path.basename(captionPath)}`);
-  } else {
-    captionPath = path.join(workDir, `${job.scope.baseFilename}.srt`);
-    await fsImpl.writeFile(
-      captionPath,
-      options.defaultSubtitlesText ?? job.subtitlesText ?? '1\n00:00:00,000 --> 00:00:01,000\n\n'
-    );
-    log.push('no caption track uploaded; using empty safe caption track');
-  }
-
-  let pipeline: BuiltPipeline;
   try {
-    pipeline = buildPipeline(
-      { inputs: validatedInputs, workDir, outputDir, baseFilename: job.scope.baseFilename },
-      job.plan,
-      captionPath
-    );
-  } catch (err) {
-    if (err instanceof UnsafeArgumentError) {
-      return {
-        jobId: job.id,
-        status: 'rejected',
-        outputs: [],
-        log: [`unsafe argument: ${err.message}`],
-        errorMessage: err.message,
-        errorCategory: 'unsafe_argument'
-      };
-    }
-    throw err;
+    return await renderStages();
+  } finally {
+    if (!options.fsImpl) await fs.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
   }
 
-  await fsImpl.writeFile(pipeline.concatListPath, pipeline.concatListContent);
+  async function renderStages(): Promise<JobOutcome> {
+    const uploadedCaption = validatedInputs.find((input) => input.role === 'caption_track');
+    let captionPath: string | undefined;
+    if (uploadedCaption) {
+      captionPath = uploadedCaption.path;
+      log.push(`using uploaded caption track ${path.basename(captionPath)}`);
+    } else if (options.defaultSubtitlesText || job.subtitlesText) {
+      captionPath = path.join(workDir, `${job.scope.baseFilename}.srt`);
+      await fsImpl.writeFile(
+        captionPath,
+        options.defaultSubtitlesText ?? job.subtitlesText ?? ''
+      );
+    }
 
-  const stages: StageArgs[] = [
-    ...pipeline.normalizeStages,
-    pipeline.concatStage,
-    ...(pipeline.audioStage ? [pipeline.audioStage] : []),
-    pipeline.overlayStage,
-    ...pipeline.exportStages
-  ];
-
-  for (const stage of stages) {
-    log.push(`running ${stage.stage}${stage.exportProfile ? ` (${stage.exportProfile})` : ''}`);
-    let result;
+    let pipeline: BuiltPipeline;
     try {
-      result = await spawnFn(options.config.ffmpegBinary, stage.args, { timeoutMs: options.config.jobTimeoutMs });
+      pipeline = buildPipeline(
+        { inputs: validatedInputs, workDir, outputDir, baseFilename: job.scope.baseFilename },
+        job.plan,
+        captionPath
+      );
     } catch (err) {
-      return {
-        jobId: job.id,
-        status: 'failed',
-        outputs,
-        log: [...log, `spawn error: ${(err as Error).message}`],
-        errorMessage: (err as Error).message,
-        errorCategory: 'ffmpeg_failed'
-      };
+      if (err instanceof UnsafeArgumentError) {
+        return {
+          jobId: job.id,
+          status: 'rejected',
+          outputs: [],
+          log: [`unsafe argument: ${err.message}`],
+          errorMessage: err.message,
+          errorCategory: 'unsafe_argument'
+        };
+      }
+      throw err;
     }
-    if (result.code !== 0) {
-      return {
-        jobId: job.id,
-        status: 'failed',
-        outputs,
-        log: [...log, `${stage.stage} exited with code ${result.code}`, result.stderr.slice(0, 4096)],
-        errorMessage: `${stage.stage} exited with code ${result.code}`,
-        errorCategory: 'ffmpeg_failed'
-      };
-    }
-    if (stage.stage === 'export_master' || stage.stage === 'export_short' || stage.stage === 'thumbnail') {
-      const profile = stage.profile;
-      if (profile) {
-        outputs.push({
-          profile: profile.name,
-          absolutePath: stage.outputPath,
-          width: profile.width,
-          height: profile.height,
-          durationSeconds: 0
-        });
+
+    await fsImpl.writeFile(pipeline.concatListPath, pipeline.concatListContent);
+
+    const stages: StageArgs[] = [
+      ...pipeline.normalizeStages,
+      pipeline.concatStage,
+      ...(pipeline.audioStage ? [pipeline.audioStage] : []),
+      ...(pipeline.overlayStage ? [pipeline.overlayStage] : []),
+      ...pipeline.exportStages
+    ];
+
+    for (const stage of stages) {
+      log.push(`running ${stage.stage}${stage.exportProfile ? ` (${stage.exportProfile})` : ''}`);
+      let result;
+      try {
+        result = await spawnFn(options.config.ffmpegBinary, stage.args, { timeoutMs: options.config.jobTimeoutMs });
+      } catch (err) {
+        return {
+          jobId: job.id,
+          status: 'failed',
+          outputs: narration ? [] : outputs,
+          log: [...log, `spawn error: ${(err as Error).message}`],
+          errorMessage: (err as Error).message,
+          errorCategory: 'ffmpeg_failed'
+        };
+      }
+      if (result.code !== 0) {
+        return {
+          jobId: job.id,
+          status: 'failed',
+          outputs: narration ? [] : outputs,
+          log: [...log, `${stage.stage} exited with code ${result.code}`, result.stderr.slice(0, 4096)],
+          errorMessage: `${stage.stage} exited with code ${result.code}`,
+          errorCategory: 'ffmpeg_failed'
+        };
+      }
+      if (stage.stage === 'export_master' || stage.stage === 'export_short' || stage.stage === 'thumbnail') {
+        const profile = stage.profile;
+        if (profile) {
+          outputs.push({
+            profile: profile.name,
+            absolutePath: stage.outputPath,
+            width: profile.width,
+            height: profile.height,
+            durationSeconds: stage.durationSeconds ?? 0
+          });
+        }
       }
     }
-  }
 
-  log.push(`completed ${outputs.length} export(s)`);
-  return { jobId: job.id, status: 'completed', outputs, log };
+    if (captionPath && fsImpl.copyFile) {
+      const extension = path.extname(captionPath) === '.vtt' ? '.vtt' : '.srt';
+      const absolutePath = path.join(outputDir, `${job.scope.baseFilename}.captions${extension}`);
+      await fsImpl.copyFile(captionPath, absolutePath);
+      outputs.push({ profile: 'Caption track', absolutePath, width: 0, height: 0, durationSeconds: 0 });
+    }
+
+    if (job.productionNotes) {
+      const absolutePath = path.join(outputDir, `${job.scope.baseFilename}.production-notes.txt`);
+      await fsImpl.writeFile(absolutePath, job.productionNotes);
+      outputs.push({ profile: 'Production notes', absolutePath, width: 0, height: 0, durationSeconds: 0 });
+    }
+    if (!narration) {
+      log.push(`completed ${outputs.length} export(s)`);
+      return { jobId: job.id, status: 'completed', outputs, log };
+    }
+
+    const quality = await verifyAutonomousExports(outputs, job.plan.shortClips.length, narration, options.config, spawnFn);
+    if (!quality.passed) {
+      const summary = quality.checks.flatMap(({ profile, issues }) => issues.map((issue) => `${profile}: ${issue}`)).join(' ');
+      return { jobId: job.id, status: 'rejected', outputs: [], log, quality,
+        errorMessage: summary, errorCategory: 'quality_failed' };
+    }
+    const receiptPath = path.join(outputDir, `${job.scope.baseFilename}.quality-report.json`);
+    await fsImpl.writeFile(receiptPath, JSON.stringify(quality, null, 2) + '\n');
+    outputs.push({ profile: 'Quality report', absolutePath: receiptPath, width: 0, height: 0, durationSeconds: 0 });
+    await fs.mkdir(path.dirname(releaseDir), { recursive: true });
+    await fs.rename(outputDir, releaseDir);
+    log.push(`verified and released ${outputs.length} export(s)`);
+    return { jobId: job.id, status: 'completed', outputs: outputs.map((output) => ({
+      ...output, absolutePath: path.join(releaseDir, path.basename(output.absolutePath))
+    })), log, quality };
+  }
 }

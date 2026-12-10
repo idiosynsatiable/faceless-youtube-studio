@@ -70,7 +70,7 @@ async function main() {
     };
 
     const outcome = await runAssemblyJob(job, { config });
-    if (outcome.status !== 'completed' || outcome.outputs.length !== 1) {
+    if (outcome.status !== 'completed' || outcome.outputs.length !== 2) {
       throw new Error(`render smoke failed: ${JSON.stringify(outcome)}`);
     }
     const outputStat = await stat(outcome.outputs[0].absolutePath);

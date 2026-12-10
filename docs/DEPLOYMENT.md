@@ -1,39 +1,61 @@
 # Deployment
 
+## Local full stack
+
+Copy `.env.example` to `.env` and set `STUDIO_ACCESS_PASSWORD` to a unique value of at least 16 characters. Run `docker compose up --build` and open `http://localhost:3000/studio`. The browser prompts for the username `owner` and your configured password. The app creates its schema with `prisma migrate deploy` and starts the Next.js server and the FFmpeg worker together.
+
+Compose uses named volumes for uploads, exports, PostgreSQL, and Redis. The server and worker share the media paths inside the app container. Use the separate Dockerfiles only for hosts where both services can mount the same media filesystem. The production smoke runs against a local or CI Redis instance using `npm run test:studio-smoke` after a build.
+
+## Railway
+
+Use the existing `web` service with one replica and the repository's root `Dockerfile`. Let the Docker command launch the service and set `/api/health` as the HTTP healthcheck. The Docker command owns the lifecycle of the web server and worker.
+
+- Attach a persistent volume to `web` at `/var/lib/faceless-studio`. With a root-owned mount, set `RAILWAY_RUN_UID=0`. The startup script prepares the media directories and drops privileges before starting Next.js, Prisma, or FFmpeg.
+- Set `DATABASE_URL` and `REDIS_URL` using references to the project's existing Postgres and Redis services. Redis must accept connections through the private network.
+- Set `NEXT_PUBLIC_APP_URL` to the HTTPS service URL and store `STUDIO_ACCESS_PASSWORD` and `JWT_SECRET` as secrets.
+- Drain any previously active standalone media worker before cutting over. Only a worker with access to the same volume should consume the render queue.
+- Verify a private local render and download from `/studio` after the deploy. Back up the media volume and database. Restoring just the database does not restore video assets.
+
+Keep `AUTONOMY_ENABLED=false` while verifying the render workflow. Configure the render controller below when ready.
+
+## Autonomous production
+
+The controller can create videos on a schedule using four lanes. The lanes cover configured interests, mainstream news and culture, creator and social trends, and family entertainment. Firecrawl retrieves public news and web search results. For selected topics, the controller requests article text and checks claim excerpts against that text before writing scenes. Direct social posts can suggest a topic but cannot corroborate material claims. Audience-fit scores use the available signals and are editorial estimates.
+
+| Setting | Purpose |
+| --- | --- |
+| `AUTONOMY_ENABLED=true` | Start the scheduled controller in the app container. Disabled by default. |
+| `AUTONOMY_OUTPUT_MODE=render` | Produce files for the Autopilot page and the shared media volume. This is the default mode. |
+| `FIRECRAWL_API_KEY` and `OPENAI_API_KEY` | Required for discovery, evidence retrieval, script, and editorial review. |
+| `YOUTUBE_DATA_API_KEY` | Optional public YouTube popularity chart data. YouTube OAuth is unnecessary for render mode. |
+| `AUTONOMY_INTERESTS` and `AUTONOMY_REGION` | Override the default interests and U.S. region. Use a short comma-separated interests list. |
+| `AUTONOMY_DESIGN=graphics` | Render original motion cards and a dedicated thumbnail locally. Set `images` to generate scene illustrations with the configured image provider. |
+| `AUTONOMY_VOICE=offline` | Use the included English voice. `openai` enables provider narration with offline fallback. |
+| `RUNWAY_API_KEY` and `AUTONOMY_MAX_VIDEO_CLIPS` | Optional image-to-video. Use image design and set the cap to 1 or 2. Provider failure leaves the original illustration in place. |
+| `AUTONOMY_INTERVAL_MINUTES`, `AUTONOMY_MAX_UPLOADS_PER_DAY`, `AUTONOMY_MIN_HOURS_BETWEEN_UPLOADS` | Control cadence and the rolling daily production-attempt budget. |
+
+A discovery cycle searches each lane once and researches up to two candidates, sharing those slots between fresh topics and saved topics due for a retry. The Autopilot research queue shows found sources, publisher and claim counts, and the next eligible retry. A subsequent pass uses a different query and draws on previously found material. Mirrored or substantially copied articles count as one source. Rendering requires at least three supported claims and the configured number of cited publishers.
+
+Automatic research stops after three completed passes, and queued research expires after 21 days. Research provider outages delay a retry without consuming an evidence pass. `AUTONOMY_MAX_VISUALS` caps the scene count and image requests per accepted episode. Store provider credentials as secrets and set provider-side caps for billable calls. The controller uses a Redis lease to serialize production and defers new work while the last episode is queued or rendering.
+
+Run `npm run autonomy:once` from a configured container to check one cycle. The editorial review uses retrieved excerpts to check the title, description, thumbnail text and every scene. It gives a draft one revision pass for factual findings. The worker stages the video package and releases it after verifying the required files, codecs, dimensions, duration, decoding, sustained silence or black frames, and caption text and timing bounds. Open `/autopilot` to preview the master and download the Shorts, thumbnail, SRT, production notes and JSON quality report. Captions are estimated from each scene's measured speech duration.
+
+The owner reviews audience designation and disclosure before any upload, including family coverage. The pre-existing publishing controller is selected separately with `AUTONOMY_OUTPUT_MODE=publish` and requires the correct target channel, OAuth, the token encryption key, and authorized publishing settings. This controller remains separate from the Firecrawl production queue.
+
+Run `npm run test:autonomy-smoke` with an empty Redis database at `AUTONOMY_SMOKE_REDIS_URL` to exercise the research and media-provider boundaries with fixtures and to render actual files with FFmpeg.
+
+## Connect a YouTube channel
+
+Use the Google account that owns the channel. Enable YouTube Data API v3 in your Google Cloud project and create a Web application OAuth client. Register the exact Studio callback URI. For the local Compose installation, use `http://localhost:3000/api/youtube/callback`. For an HTTPS deployment, use its public Studio origin followed by `/api/youtube/callback`.
+
+For a Google OAuth app in Testing, add the channel owner's Google account under Audience as a test user. Google expires these authorizations after seven days for YouTube scopes, so expect to reconnect during the pilot.
+
+Set `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI`, and a unique `JWT_SECRET` in server secrets. Set `YOUTUBE_TARGET_HANDLE` to the intended channel handle and set `YOUTUBE_TARGET_CHANNEL_ID` to its immutable channel ID for a stricter lock. Apply the database migrations and restart the app. Open Autopilot or Uploads, select **Connect YouTube**, and approve the matching channel in Google. The panel displays the channel name and when Google verified it. If permissions are revoked or the key changes, reconnect.
+
+For an initial end-to-end review, keep the controller in render mode. Choose **Review upload** on a verified long-form or Short export. Preview the exact MP4 and its description and sources, select the audience and synthetic media disclosure, then choose **Upload as private**. Autopilot checks the connected channel again and sends the verified MP4. After YouTube accepts it, follow the link to YouTube Studio and confirm processing and playback. Use the downloadable thumbnail and SRT to add those assets in YouTube Studio.
+
+Uploads are limited to 200 MB per MP4 and use a durable queue. The same export has one private delivery record. An error before file transfer allows a manual retry. An interrupted transfer needs review in YouTube Studio to avoid duplicate uploads. Keep the same Redis volume to retain the delivery history.
+
 ## Vercel
 
-The app is Next.js App Router. To deploy on Vercel:
-
-1. Connect the repository.
-2. Set the same env vars as `.env.example`.
-3. Provide a managed PostgreSQL database for `DATABASE_URL`.
-4. Optional: provide a managed Redis URL via `REDIS_URL` for the worker queue.
-
-## Docker
-
-```bash
-docker compose up --build
-```
-
-`docker-compose.yml` provisions PostgreSQL, Redis, and the app service on port 3000.
-
-## Workers
-
-A worker process consumes the Redis queue for FFmpeg assembly, YouTube uploads, and analytics ingestion. The worker enforces:
-
-- Allowlisted input paths
-- Sanitized arguments
-- No shell interpolation
-- Per-user, per-project storage prefixes
-
-## Env vars
-
-See `.env.example`. Disabled-safe defaults apply when YouTube, Stripe, or AI keys are absent.
-
-## Monitoring
-
-Recommended: structured logs, Sentry-compatible error reporting, and uptime checks for `/api/health`.
-
-## Backups
-
-Daily database snapshots. Encrypted refresh tokens for YouTube OAuth must be backed up with an additional layer of encryption-at-rest.
+Vercel can host the planning interface. Local render endpoints depend on a shared filesystem for media and a long-running worker. Use the Docker deployment for those endpoints.

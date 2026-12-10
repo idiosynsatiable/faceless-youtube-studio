@@ -2,10 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  experimental: {
-    typedRoutes: false,
-    instrumentationHook: true
-  },
+  images: { unoptimized: true },
   async headers() {
     return [
       {

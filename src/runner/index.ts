@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { config } from '@/lib/config';
 import { fileURLToPath } from 'node:url';
 import { runAutonomyLoop } from '@/autonomy/index';
 import { runWorkerLoop } from '@/worker/index';
@@ -21,11 +22,9 @@ export async function runMediaRunner(): Promise<void> {
     shutdownSignal: workerSignal,
     log: (message) => log(`[worker] ${message}`)
   });
-  const autonomy = runAutonomyLoop();
+  const autonomy = config.autonomy.enabled ? runAutonomyLoop() : Promise.resolve();
 
-  const results = await Promise.allSettled([worker, autonomy]);
-  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-  if (failure) throw failure.reason;
+  await Promise.all([worker, autonomy]);
   log('media runner stopped cleanly');
 }
 

@@ -49,12 +49,12 @@ describe('youtube uploader', () => {
         expect(metadata.status?.containsSyntheticMedia).toBe(true);
         return new Response('', {
           status: 200,
-          headers: { Location: 'https://upload.example/resumable/xyz' }
+          headers: { Location: 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=xyz' }
         });
       },
       // 3. PUT
       (url) => {
-        expect(url).toBe('https://upload.example/resumable/xyz');
+        expect(url).toBe('https://www.googleapis.com/upload/youtube/v3/videos?upload_id=xyz');
         return new Response(JSON.stringify({
           id: 'YT_VIDEO_ID',
           status: { uploadStatus: 'uploaded' }
@@ -105,6 +105,29 @@ describe('youtube uploader', () => {
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('refresh_failed');
+  });
+
+  it('recovers a lost success response by checking the same upload session', async () => {
+    const session = 'https://www.googleapis.com/upload/youtube/v3/videos?upload_id=unit';
+    const fetcher = mockFetch([
+      () => Response.json({ access_token: 'fixture-token' }),
+      () => new Response(null, { headers: { Location: session } }),
+      () => { throw new Error('response lost'); },
+      (url, init) => {
+        expect(url).toBe(session);
+        expect(init?.method).toBe('PUT');
+        expect(init?.body).toBeUndefined();
+        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token');
+        expect(new Headers(init?.headers).get('Content-Range')).toBe('bytes */16');
+        return Response.json({ id: 'testRecovered' }, { status: 201 });
+      }
+    ]);
+    const { uploadVideoToYouTube } = await import('@/worker/youtube-uploader');
+    const result = await uploadVideoToYouTube({
+      filePath: tmpFile, refreshToken: 'fixture-refresh', title: 'Example', description: '',
+      tags: [], categoryId: '27', privacyStatus: 'private'
+    }, fetcher);
+    expect(result).toMatchObject({ ok: true, videoId: 'testRecovered' });
   });
 
   it('returns file_unreadable when the input file does not exist', async () => {

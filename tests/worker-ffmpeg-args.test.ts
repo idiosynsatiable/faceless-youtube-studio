@@ -55,14 +55,14 @@ describe('worker ffmpeg args', () => {
     expect(pipeline.audioStage?.stage).toBe('audio_mux');
     expect(pipeline.audioStage?.args).toContain('apad');
     expect(pipeline.concatStage.outputPath.endsWith('.timeline.mp4')).toBe(true);
-    expect(pipeline.overlayStage.outputPath.endsWith('.with_captions.mp4')).toBe(true);
+    expect(pipeline.overlayStage?.outputPath.endsWith('.with_captions.mp4')).toBe(true);
     expect(pipeline.exportStages.filter((stage) => stage.stage === 'export_short')).toHaveLength(2);
 
     const allArgs = [
       ...pipeline.normalizeStages.flatMap((stage) => stage.args),
       ...pipeline.concatStage.args,
       ...(pipeline.audioStage?.args ?? []),
-      ...pipeline.overlayStage.args,
+      ...(pipeline.overlayStage?.args ?? []),
       ...pipeline.exportStages.flatMap((stage) => stage.args)
     ];
     for (const arg of allArgs) {
