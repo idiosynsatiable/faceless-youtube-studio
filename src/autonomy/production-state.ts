@@ -32,6 +32,7 @@ export type EpisodeRecord = {
   createdAt: string;
   sources: VerifiedResearch['sources'];
   design: { images: number; clips: number };
+  coverage?: ReviewedEpisode['coverage']['summary'];
   editorial?: ReviewedEpisode['editorial'];
 };
 type Outcome = { profile: string; absolutePath: string; width: number; height: number; durationSeconds: number };

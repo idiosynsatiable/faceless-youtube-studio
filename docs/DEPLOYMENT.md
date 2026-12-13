@@ -59,3 +59,11 @@ Uploads are limited to 200 MB per MP4 and use a durable queue. The same export h
 ## Vercel
 
 Vercel can host the planning interface. Local render endpoints depend on a shared filesystem for media and a long-running worker. Use the Docker deployment for those endpoints.
+
+## Render a reviewed script offline
+
+After installing project dependencies on Linux with FFmpeg, FFprobe, Flite, libass, drawtext and a system font available, run `npm run render:offline -- examples/cyclic.json ./exports`. Use absolute FFMPEG_BINARY and FFPROBE_BINARY overrides for other install paths. Use a local directory without special characters. The command never publishes or contacts a provider. It creates a unique output folder, prints the media checks and exits nonzero on failure. Inspect all deliverables before distribution. Automated media checks cannot establish script accuracy, content rights or revenue eligibility.
+
+Copy the example to write your own 3–10 scenes. Use distinct 1-based Short starts and allow eight spoken seconds per clip. Each cut is capped at 30 seconds. Optionally put your own center-framed PNG illustrations in a sibling directory named after the script, e.g. `cyclic.shots/shot-01.png`. Missing art uses the local title cards. Keep essential content in the central 28% for vertical crops. Protect the output directory as it includes the supplied notes.
+
+Research-mode episodes now enforce the configured publisher minimum on the scene references that survive drafting. The production notes and upload description omit unused sources. Autopilot displays each scene's claim IDs and domains. This is a consistency check. It cannot establish independent ownership or truth.

@@ -1,0 +1,12 @@
+{
+  "title": "The six digits hiding inside one seventh",
+  "thumbnailText": "Why 142857 spins",
+  "shorts": [1],
+  "notes": "Original arithmetic demonstration. Multiply 142857 by each integer from 1 through 7 to verify the results. Synthetic narration. Local preview only.",
+  "scenes": [
+    {"motion":"push-in","heading":"Six digits in a loop","narration":"Try this on a calculator. Type one, four, two, eight, five, seven. Now double it. You get two, eight, five, seven, one, four. The first two digits just moved to the end."},
+    {"motion":"pull-back","heading":"Multiply by three","narration":"Start again and multiply by three. Four, two, eight, five, seven, one. This time just the first digit moved to the end. The order around the circle stayed exactly the same."},
+    {"motion":"push-in","heading":"The seventh step","narration":"Here is the clue. Multiply the original number by seven and you get six nines. Divide those nines by seven and you have the repeating block in the decimal expansion of one seventh."},
+    {"motion":"still","heading":"Follow the remainder","narration":"In long division, the remainders go one, three, two, six, four, five, and back to one. Starting with two sevenths or three sevenths simply starts you at another point on that very same loop."}
+  ]
+}

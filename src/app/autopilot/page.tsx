@@ -59,7 +59,7 @@ export default async function AutopilotPage() {
       <YouTubeConnectionPanel destination="autopilot" />
       <section className="grid gap-3" aria-labelledby="research-queue">
         <h2 className="text-xl font-semibold" id="research-queue">Research queue</h2>
-        <p className="text-sm text-ink-300">Episodes need at least {config.autonomy.minSourceCount} cited publishers and 3 supported claims to render.</p>
+        <p className="text-sm text-ink-300">Episodes need at least {config.autonomy.minSourceCount} publisher domains and 3 distinct supported claims in the final scenes to render.</p>
         {activity?.research.length === 0 && <p className="text-sm text-ink-300">Topics awaiting additional sources or editorial review will appear here.</p>}
         {activity?.research.map((item) => (
           <article className="card grid min-w-0 gap-3 md:grid-cols-[1fr_auto]" key={item.topic}>
@@ -116,6 +116,14 @@ export default async function AutopilotPage() {
                   <li key={source.id}><a className="break-words underline" href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>
                 ))}</ul>
               </details>
+              {episode.coverage && <details className="rounded-lg border border-ink-800 p-3 text-sm">
+                <summary className="cursor-pointer">Scene evidence · {episode.coverage.claimCount} claims · {episode.coverage.publisherCount} publisher domains</summary>
+                <ol className="mt-3 grid gap-2">{episode.coverage.rows.map(row =>
+                  <li key={row.scene} className="break-words">Scene {row.scene} · {row.claimIds.join(', ')}
+                    <div className="text-xs text-ink-300">{row.publishers.join(' · ')}</div>
+                  </li>)}</ol>
+                <p className="mt-2 text-xs">Match claim IDs with the production notes. Domain counts cannot establish editorial independence.</p>
+              </details>}
               <div className="flex flex-wrap gap-2">{outputs.map((file) => <a className="tag hover:border-signal-500" href={file.href} key={file.href} download>{file.profile}</a>)}</div>
               {episode.quality?.passed && outputs.some((file) => file.profile === 'Production notes') && (
                 <div className="flex flex-wrap gap-2" aria-label="Review a private YouTube upload">

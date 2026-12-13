@@ -207,6 +207,9 @@ async function main() {
     assert.equal(completed.lane, 'family');
     assert.equal(completed.audience, 'uncertain');
     assert.equal(completed.sources.length, 2);
+    assert.equal(completed.coverage?.claimCount, 3);
+    assert.equal(completed.coverage?.publisherCount, 2);
+    assert.deepEqual(completed.coverage?.rows[3].claimIds, ['C2', 'C3']);
     assert.deepEqual(completed.editorial, { sections: 7, revised: true });
     assert.equal(completed.quality?.passed, true);
     assert.deepEqual(completed.design, { images: 3, clips: 1 });

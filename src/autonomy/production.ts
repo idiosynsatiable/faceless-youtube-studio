@@ -209,12 +209,12 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
         await defer(progress.publishers < options.autonomy.minSourceCount ? 'insufficient_publications' : 'insufficient_claim_support');
         continue;
       }
-      const reviewed = await draftEpisode(ask, candidate, evidence, Math.min(10, options.autonomy.maxVisuals)).catch(() => null);
+      const reviewed = await draftEpisode(ask, candidate, evidence, Math.min(10, options.autonomy.maxVisuals), options.autonomy.minSourceCount).catch(() => null);
       if (!reviewed) {
         await defer(reviewed === null ? 'provider_unavailable' : 'editorial_review');
         continue;
       }
-      const { episode, editorial } = reviewed;
+      const { episode, editorial, coverage } = reviewed;
       const script = episode.scenes.map((scene) => scene.narration).join('\n\n');
       const compliance = runCompliance({
         scriptText: script, metadata: { title: episode.title, description: episode.description, tags: [] },
@@ -233,7 +233,7 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
         autonomousPlan: {
           voice, thumbnailText: episode.thumbnailText, shorts: episode.shorts,
           scenes: episode.scenes.map(({ heading, narration, motion }) => ({ heading, narration, motion })),
-          notes: notesFor(candidate, episode, evidence)
+          notes: notesFor(candidate, episode, coverage.evidence)
         },
         enqueuedAt: at
       };
@@ -243,7 +243,7 @@ export async function runProductionTick(dependencies: ProductionDependencies = {
       const design = await writeEpisodeArtwork(dir, episode.scenes, dependencies);
       const record: EpisodeRecord = {
         jobId: id, topic: candidate.topic, title: episode.title, description: episode.description, lane: candidate.lane, audience: candidate.audience,
-        score: candidate.score, createdAt: at, sources: evidence.sources, design, editorial
+        score: candidate.score, createdAt: at, sources: coverage.evidence.sources, coverage: coverage.summary, design, editorial
       };
       const result: LatestCycle = { status: 'queued', at, topic: candidate.topic, projectId: id, opportunityScore: candidate.score };
       const accepted = await client.eval(enqueueScript, {

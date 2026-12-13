@@ -8,6 +8,7 @@
     "node": ">=20.9.0"
   },
   "scripts": {
+    "render:offline": "node --import tsx scripts/render-offline.ts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
