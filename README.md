@@ -10,14 +10,17 @@ The product never uses fake engagement, bot traffic, fake subscribers, fake like
 
 1. Start the full stack with Docker Compose or the Railway web container. Set `STUDIO_ACCESS_PASSWORD` in the environment and sign in as `owner`.
 2. Open `/studio`. Enter a title and paste an English narration script, or add your own footage or stills. A script generates local synthetic narration, approximate captions, and title cards when you provide no visuals.
-3. Choose how many vertical clips to cut and a clip length of 15, 30, 45, or 60 seconds. A short source can produce fewer clips.
-4. Render and preview the 1080p master. Download the master, vertical clips, square preview, thumbnail, and caption track when present. The Videos page keeps the recent render list for the current browser.
+3. Check the scene plan and use the arrows to reorder assets. Studio checks file sizes and soundtrack conflicts before upload. Short scripts produce fewer scenes. If visuals outnumber the available scenes, remove extras or extend the script.
+4. Choose how many vertical clips to cut and a clip length of 15, 30, 45, or 60 seconds. A short source can produce fewer clips.
+5. Wait for the queue and worker to connect, then render the 1080p master. Use the preview selector to review each cut. Download the master, vertical clips, square preview, thumbnail, and caption track when present. The Videos page keeps the recent render list for the current browser.
+
+Studio keeps your script and settings in this browser tab when session storage is available. Reattach media after a reload. New video clears the current draft. Completed renders appear in Videos when browser history storage is available.
 
 OpenAI and YouTube credentials are optional for video rendering. See [deployment](docs/DEPLOYMENT.md) for media persistence and account setup.
 
-Quick Cut is available from Studio for short local projects. It turns a script and optional stills or an audio file into a vertical or widescreen video up to four minutes, plus an SRT caption file. Check the video and captions before uploading. The main Studio workflow supports automatic narration and FFmpeg exports.
+Quick Cut is available from Studio for short local projects. It turns a script and optional stills or an audio file into a vertical, square or widescreen video up to four minutes, plus an SRT caption file. Check the video and captions before uploading. The main Studio workflow supports automatic narration and FFmpeg exports.
 
-To use Quick Cut on its own, open `public/local-studio/index.html` in a browser with Canvas Capture and MediaRecorder support, or run `npm run package:quick-cut -- /path/to/Quick-Cut.html` to create a single file. Quick Cut uses MP4 when the browser supports it and WebM otherwise. Keep the tab visible while the video renders in real time. Scene text and timing can persist locally. Audio and images are kept only for the current session.
+To use Quick Cut on its own, open `public/local-studio/index.html` in a browser with Canvas Capture and MediaRecorder support, or run `npm run package:quick-cut -- /path/to/Quick-Cut.html` to create a single file. Quick Cut uses MP4 when the browser supports it and WebM otherwise. Keep the tab visible while the video renders in real time. Split, reorder and duplicate scenes, undo edits, scrub through the cut or export captions separately. Text drafts stay in the browser when local storage is available. Save a private `.qcut` project to keep audio and stills with your edits. Open project restores the bundled media. Save narration plan exports text for the [offline FFmpeg command](docs/DEPLOYMENT.md#render-a-reviewed-script-offline). It does not transfer media or browser timing.
 
 ## Autonomous production
 

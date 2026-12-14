@@ -79,7 +79,7 @@ async function renderRequest(
     }
     log(`render-only job hydrated with ${hydration.job.inputs.length} asset(s)`);
     try {
-      return await runAssemblyJob(hydration.job, { config });
+      return await runAssemblyJob(hydration.job, { config, generatedDir: hydration.generatedDir });
     } finally {
       if (hydration.generatedDir) await fs.rm(hydration.generatedDir, { recursive: true, force: true }).catch(() => undefined);
     }

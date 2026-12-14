@@ -31,6 +31,7 @@ async function render() {
   const config = { inputsAllowlist:[scratch], outputsRoot:root, concurrency:1, jobTimeoutMs:300000,
     ffmpegBinary:process.env.FFMPEG_BINARY || '/usr/bin/ffmpeg',
     ffprobeBinary:process.env.FFPROBE_BINARY || '/usr/bin/ffprobe' };
+  let generatedDir: string | undefined;
   try {
     const request = { ...values, kind:'render' as const, id, enqueuedAt:new Date().toISOString() };
     // Optional original, center-framed artwork next to the JSON, in <episode>.shots/shot-01.png etc.
@@ -47,11 +48,15 @@ async function render() {
     }
     const result = await hydrateRenderRequest(request,{config});
     if (!result.ok) throw new Error(result.detail);
+    generatedDir = result.generatedDir;
     if (result.job.plan.shortClips.length !== plan.shorts.length)
       throw new Error('Selected clips overlap or are too short. Space the starts at least eight spoken seconds apart.');
-    const outcome = await runAssemblyJob(result.job,{config});
+    const outcome = await runAssemblyJob(result.job,{config, generatedDir});
     console.log(JSON.stringify(outcome,null,2));
     if (outcome.status !== 'completed' || !outcome.quality?.passed) process.exitCode=1;
-  } finally { await fs.rm(scratch,{recursive:true,force:true}); }
+  } finally {
+    if (generatedDir) await fs.rm(generatedDir, { recursive: true, force: true });
+    await fs.rm(scratch, { recursive: true, force: true });
+  }
 }
 render().catch(error=>{console.error(error instanceof Error ? error.message : 'Render failed.');process.exitCode=1;});

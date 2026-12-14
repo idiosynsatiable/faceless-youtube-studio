@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { RenderJobRequest } from '@/lib/queue-producer';
 import { planVideoAssembly } from '@/lib/video-assembler';
 import { safeFilename } from '@/lib/security';
+import { inferRole } from '@/lib/studio-plan';
 import { createScriptAssets } from './script-assets';
 import type { AssemblyJob, AssetInput, WorkerConfig } from './types';
 
@@ -27,16 +28,6 @@ const DEFAULT_FS = {
     return { size: s.size, isFile: () => s.isFile() };
   }
 };
-
-function inferRole(filename: string): AssetInput['role'] | undefined {
-  const lower = filename.toLowerCase();
-  if (/\.(mp4|mov|webm|mkv)$/.test(lower)) return 'broll';
-  if (/\.(jpg|jpeg|png|webp)$/.test(lower)) return 'thumbnail_still';
-  if (/\.(srt|vtt)$/.test(lower)) return 'caption_track';
-  if (/\.(mp3|wav|m4a|aac|flac)$/.test(lower)) {
-    return /(music|score|bed)/.test(lower) ? 'music' : 'narration';
-  }
-}
 
 function clock(seconds: number): string {
   const total = Math.floor(seconds + .0001);
@@ -100,8 +91,11 @@ export async function hydrateRenderRequest(
 
   let generatedDir: string | undefined;
   if (request.script) {
-    generatedDir = path.join(projectDir, `.script-${request.id}`);
     try {
+      // The uploaded input volume may be read-only. Never reuse another attempt's scratch media.
+      const workRoot = path.join(deps.config.outputsRoot, '_work');
+      await fs.mkdir(workRoot, { recursive: true });
+      generatedDir = await fs.mkdtemp(path.join(workRoot, 'script-'));
       const directed = request.autonomousPlan;
       const selectedVisuals = directed?.scenes.map((_, index) => {
         const shot = `shot-${String(index + 1).padStart(2, '0')}`;
@@ -120,7 +114,7 @@ export async function hydrateRenderRequest(
         motion: directed?.scenes[index]?.motion
       }));
     } catch (error) {
-      await fs.rm(generatedDir, { recursive: true, force: true }).catch(() => undefined);
+      if (generatedDir) await fs.rm(generatedDir, { recursive: true, force: true }).catch(() => undefined);
       return { ok: false, reason: 'script_generation_failed', detail: error instanceof Error ? error.message : 'Unable to generate script media.' };
     }
   }

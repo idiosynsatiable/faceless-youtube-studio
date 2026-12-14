@@ -13,7 +13,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && node --test scripts/test-quickcut.mjs",
     "package:quick-cut": "node scripts/package-quick-cut.mjs",
     "test:watch": "vitest",
     "test:autonomy-smoke": "node --import tsx scripts/autonomous-production-smoke.ts",

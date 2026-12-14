@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { RenderJobRequest } from '@/lib/queue-producer';
 import type { AssetInput, WorkerConfig } from './types';
 import { realSpawn } from './spawn';
+import { splitNarration } from '@/lib/studio-plan';
 import { generateNarration } from '@/lib/openai-media';
 
 const PALETTES = {
@@ -40,8 +41,8 @@ export async function createScriptAssets(
 ): Promise<{ assets: AssetInput[]; sceneDurations: number[] }> {
   const words = request.script.split(/\s+/).filter(Boolean);
   const directed = request.autonomousPlan;
-  const sceneCount = directed?.scenes.length ??
-    Math.min(request.storyboardScenes, Math.max(1, Math.ceil(words.length / 28)), 16);
+  const segments = directed ? [] : splitNarration(words, request.storyboardScenes);
+  const sceneCount = directed?.scenes.length ?? segments.length;
   const assets: AssetInput[] = [];
   const sceneDurations: number[] = [];
   const subtitles: string[] = [];
@@ -70,8 +71,7 @@ export async function createScriptAssets(
   }
   for (let index = 0; index < sceneCount; index += 1) {
     const scene = directed?.scenes[index];
-    const sceneWords = scene?.narration.split(/\s+/).filter(Boolean) ??
-      words.slice(Math.floor(index * words.length / sceneCount), Math.floor((index + 1) * words.length / sceneCount));
+    const sceneWords = scene?.narration.split(/\s+/).filter(Boolean) ?? segments[index];
     const file = `scene-${index}`;
     const audio = `${file}.wav`;
     await fs.writeFile(path.join(workDir, `${file}.txt`), sceneWords.join(' '));

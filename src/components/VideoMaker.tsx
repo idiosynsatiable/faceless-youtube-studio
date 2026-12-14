@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { orderedFilename, studioPlan } from '@/lib/studio-plan';
+import type { RenderReadiness } from '@/lib/queue-producer';
+import { RenderMonitor, checkRenderer } from './RenderMonitor';
 
 type RenderOutput = {
   profile: string;
@@ -21,11 +24,17 @@ type JobPayload = {
 const HISTORY_KEY = 'faceless_studio_render_history_v1';
 const WORKSPACE_KEY = 'faceless_studio_workspace_id_v1';
 const ACTIVE_KEY = 'faceless_studio_active_render_v1';
+const DRAFT_KEY = 'faceless_studio_tab_draft_v1';
 const DEFAULT_TITLE = 'Untitled faceless video';
 const fieldClass = 'rounded-lg border border-ink-800 bg-ink-950 px-3 py-2 outline-none focus:border-signal-500';
 
 function id(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, '')}`;
+}
+
+// Browser storage can be blocked or full. Never lose a successful queue response to a failed cache write.
+function cache(action: () => void) {
+  try { action(); } catch { /* Active renders and exports stay usable in memory. */ }
 }
 
 function rememberCompleted(render: ActiveRender, outputs: RenderOutput[]) {
@@ -55,11 +64,31 @@ export default function VideoMaker() {
   const [status, setStatus] = useState('idle');
   const [outcome, setOutcome] = useState<JobPayload['outcome']>();
   const [error, setError] = useState<string>();
+  const [readiness, setReadiness] = useState<RenderReadiness>();
+  const [previewProfile, setPreviewProfile] = useState<string>();
+  const [draftSaved, setDraftSaved] = useState(false);
+  const [reattach, setReattach] = useState(false);
+  const plan = studioPlan(script, storyboardScenes, files);
 
   useEffect(() => {
-    const workspace = localStorage.getItem(WORKSPACE_KEY) || id('ws');
-    localStorage.setItem(WORKSPACE_KEY, workspace);
+    let workspace = id('ws');
+    cache(() => {
+      workspace = localStorage.getItem(WORKSPACE_KEY) || workspace;
+      localStorage.setItem(WORKSPACE_KEY, workspace);
+    });
     setWorkspaceId(workspace);
+    cache(() => {
+      const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+      if (!draft || typeof draft.title !== 'string' || typeof draft.script !== 'string') return;
+      setTitle(draft.title.slice(0, 160));
+      setScript(draft.script.slice(0, 5000));
+      if (Number.isFinite(draft.durationMinutes)) setDurationMinutes(draft.durationMinutes);
+      if (Number.isInteger(draft.storyboardScenes)) setStoryboardScenes(draft.storyboardScenes);
+      if (Number.isInteger(draft.shortsCount)) setShortsCount(draft.shortsCount);
+      if ([15, 30, 45, 60].includes(draft.shortDuration)) setShortDuration(draft.shortDuration);
+      if (['cinematic-clean', 'cinematic', 'punchy', 'documentary'].includes(draft.style)) setStyle(draft.style);
+      setReattach(Boolean(draft.hadFiles));
+    });
     try {
       const stored = JSON.parse(localStorage.getItem(ACTIVE_KEY) || 'null') as ActiveRender | null;
       if (stored?.jobId) {
@@ -69,16 +98,29 @@ export default function VideoMaker() {
         setBusy(true);
       }
     } catch {
-      localStorage.removeItem(ACTIVE_KEY);
+      cache(() => localStorage.removeItem(ACTIVE_KEY));
     }
   }, []);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+        title, script, durationMinutes, storyboardScenes, shortsCount, shortDuration, style,
+        hadFiles: reattach || files.length > 0
+      }));
+      setDraftSaved(true);
+    } catch {
+      setDraftSaved(false);
+    }
+  }, [workspaceId, title, script, durationMinutes, storyboardScenes, shortsCount, shortDuration, style, reattach, files]);
 
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
     function finish() {
-      localStorage.removeItem(ACTIVE_KEY);
+      cache(() => localStorage.removeItem(ACTIVE_KEY));
       setBusy(false);
       setActive(undefined);
     }
@@ -102,7 +144,7 @@ export default function VideoMaker() {
         setStatus(nextStatus);
         setOutcome(data.outcome);
         if (nextStatus === 'completed' && data.outcome) {
-          rememberCompleted(render, data.outcome.outputs);
+          cache(() => rememberCompleted(render, data.outcome!.outputs));
           finish();
           return;
         }
@@ -129,21 +171,26 @@ export default function VideoMaker() {
     event.preventDefault();
     setError(undefined);
     const cleanScript = script.trim();
-    const hasVisual = files.some((file) => /\.(mp4|mov|webm|mkv|jpg|jpeg|png|webp)$/i.test(file.name));
+    if (busy || reattach || plan.issues.length) return;
     if (title.trim().length < 2) return setError('Enter a video title.');
     if (cleanScript && cleanScript.length < 8) return setError('Add at least eight characters of narration.');
-    if (!cleanScript && !hasVisual) return setError('Enter a script or add at least one video or still image.');
+    if (!cleanScript && !plan.visualCount) return setError('Enter a script or add at least one video or still image.');
 
     const nextProject = id('project');
-    setOutcome(undefined);
     setBusy(true);
+    setStatus('Checking worker');
     try {
+      const state = await checkRenderer();
+      setReadiness(state);
+      if (state !== 'ready') throw new Error('The worker is unavailable. No files were sent.');
+      setOutcome(undefined);
+      setPreviewProfile(undefined);
       for (const [index, file] of files.entries()) {
         setStatus(`Uploading ${index + 1} of ${files.length}`);
         const form = new FormData();
         form.set('userId', workspaceId);
         form.set('projectId', nextProject);
-        form.set('file', file);
+        form.set('file', file, orderedFilename(file.name, index));
         const response = await fetch('/api/assets/upload', { method: 'POST', body: form });
         if (response.status === 413) throw new Error(`${file.name} exceeds the 100 MB upload limit.`);
         const body = await response.json() as { ok?: boolean; error?: string; detail?: string };
@@ -162,7 +209,7 @@ export default function VideoMaker() {
       const data = await response.json() as { job?: { id: string; status: string }; error?: string; detail?: string };
       if (!response.ok || !data.job) throw new Error(data.detail || data.error || 'Could not queue render.');
       const render = { jobId: data.job.id, projectId: nextProject, title: title.trim() };
-      localStorage.setItem(ACTIVE_KEY, JSON.stringify(render));
+      cache(() => localStorage.setItem(ACTIVE_KEY, JSON.stringify(render)));
       setActive(render);
       setStatus(data.job.status);
     } catch (err) {
@@ -175,6 +222,8 @@ export default function VideoMaker() {
   function resetProject(form: HTMLFormElement | null) {
     form?.reset();
     setFiles([]);
+    setReattach(false);
+    setPreviewProfile(undefined);
     setScript('');
     setTitle(DEFAULT_TITLE);
     setDurationMinutes(8);
@@ -187,7 +236,15 @@ export default function VideoMaker() {
     setError(undefined);
   }
 
-  const master = outcome?.outputs.find((output) => output.profile === 'YouTube long-form 16:9');
+  function move(index: number, direction: -1 | 1) {
+    const list = [...files];
+    const [file] = list.splice(index, 1);
+    list.splice(index + direction, 0, file);
+    setFiles(list);
+  }
+
+  const clips = outcome?.outputs.filter(output => output.downloadUrl && output.durationSeconds > 0) ?? [];
+  const preview = clips.find(output => output.profile === previewProfile) ?? clips[0];
   return (
     <section className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
       <form className="card flex min-w-0 flex-col gap-5" onSubmit={startRender}>
@@ -196,7 +253,8 @@ export default function VideoMaker() {
           <button className="tag hover:border-signal-500 disabled:opacity-50" disabled={busy} onClick={(event) => resetProject(event.currentTarget.form)} type="button">New video</button>
         </div>
 
-        <fieldset className="grid gap-5 disabled:opacity-70" disabled={busy}>
+        <RenderMonitor onChange={setReadiness} />
+        <fieldset className="grid min-w-0 gap-5 disabled:opacity-70" disabled={busy}>
           <label className="grid gap-2 text-sm">
             <span className="font-medium">Video title</span>
             <input className={fieldClass} required minLength={2} maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} />
@@ -205,7 +263,11 @@ export default function VideoMaker() {
           <label className="grid gap-2 text-sm">
             <span className="font-medium">Narration script <span className="font-normal text-ink-300">· optional with footage</span></span>
             <textarea className={fieldClass} rows={7} maxLength={5000} placeholder="Paste what the narrator should say." value={script} onChange={(event) => setScript(event.target.value)} />
-            <span className="text-xs text-ink-300">English synthetic voice, approximate captions, and title cards. Add your own footage or stills to use them in place of the cards.</span>
+            <span className="flex flex-wrap justify-between gap-2 text-xs text-ink-300">
+              <span>{plan.wordCount} words · {script.length.toLocaleString('en-US')} / 5,000 characters</span>
+              <span>{draftSaved ? 'Draft saved in this tab' : 'Draft in memory'}</span>
+            </span>
+            <span className="text-xs text-ink-300">English synthetic voice and timed captions. Stills and footage replace title cards. Reattach files after a reload.</span>
           </label>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -238,26 +300,79 @@ export default function VideoMaker() {
             )}
           </div>
 
-          <label className="grid cursor-pointer gap-2 rounded-xl border border-dashed border-ink-700 p-4 hover:border-signal-500">
+          <label className="grid cursor-pointer gap-2 rounded-xl border border-dashed border-ink-700 p-4 hover:border-signal-500 focus-within:border-signal-500">
             <span className="text-sm font-medium">Production assets {files.length ? `· ${files.length} selected` : ''}</span>
             <span className="text-xs text-ink-300">Video, stills, audio, SRT, and VTT · 100 MB per file. Use “music” in the filename for a music bed. A script supplies its own narration and captions.</span>
-            <input className="max-w-full text-sm" type="file" multiple accept=".mp4,.mov,.webm,.mkv,.jpg,.jpeg,.png,.webp,.mp3,.wav,.m4a,.aac,.flac,.srt,.vtt" onChange={(event) => setFiles(Array.from(event.target.files || []))} />
+            <span className="w-fit rounded-lg border border-ink-700 px-3 py-2 text-sm font-medium text-signal-400">+ Add files</span>
+            <input className="sr-only" type="file" multiple accept=".mp4,.mov,.webm,.mkv,.jpg,.jpeg,.png,.webp,.mp3,.wav,.m4a,.aac,.flac,.srt,.vtt" onChange={(event) => {
+              const selected = Array.from(event.target.files || []);
+              if (!selected.length) return;
+              setFiles([...files, ...selected]);
+              setReattach(false);
+              event.target.value = '';
+            }} />
           </label>
+          {reattach && !busy && (
+            <div role="alert" className="text-sm text-accent-400">
+              Attach the media from your last session or{' '}
+              <button className="underline" type="button" onClick={() => setReattach(false)}>continue without those files</button>.
+            </div>
+          )}
+          {files.length > 0 && (
+            <ol aria-label="Asset order" className="grid min-w-0 gap-2">
+              {files.map((file, index) => (
+                <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl bg-ink-950 px-3 py-2 text-sm" key={index}>
+                  <span className="min-w-0 flex-1 truncate" title={file.name}>{index + 1}. {file.name}</span>
+                  <div className="flex gap-1">
+                    <button type="button" className="tag min-h-9 min-w-9 justify-center disabled:opacity-40" aria-label={'Move ' + file.name + ' earlier'} disabled={!index} onClick={() => move(index, -1)}>↑</button>
+                    <button type="button" className="tag min-h-9 min-w-9 justify-center disabled:opacity-40" aria-label={'Move ' + file.name + ' later'} disabled={index === files.length - 1} onClick={() => move(index, 1)}>↓</button>
+                    <button type="button" className="tag" aria-label={'Remove ' + file.name} onClick={() => setFiles(files.filter((_, i) => i !== index))}>Remove</button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+          {plan.issues.map((issue, i) => <p role="alert" className="break-words text-sm text-accent-400" key={i}>{issue}</p>)}
         </fieldset>
 
-        <button className="rounded-lg bg-signal-500 px-5 py-3 font-semibold text-ink-950 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || !workspaceId} type="submit">
+        <button className="rounded-lg bg-signal-500 px-5 py-3 font-semibold text-ink-950 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || !workspaceId || reattach || plan.issues.length > 0 || readiness !== 'ready'} type="submit">
           {busy ? 'Rendering in progress' : 'Render video'}
         </button>
         {error && <p role="alert" className="rounded-lg border border-red-800 bg-red-950/30 p-3 text-sm text-red-200">{error}</p>}
       </form>
 
       <div className="card flex min-w-0 flex-col gap-4">
+        {!outcome && (script.trim() || plan.visualCount > 0) && (
+          <div className="border-b border-ink-800 pb-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-semibold">Scene plan</h2>
+              <span className="tag">{plan.scenes.length} {plan.scenes.length === 1 ? 'scene' : 'scenes'}</span>
+            </div>
+            <p className="mt-2 text-xs text-ink-300">1080p master · Square preview · {shortsCount ? 'Up to ' + shortsCount + (shortsCount === 1 ? ' Short' : ' Shorts') : 'No Shorts'}</p>
+            <ol className="mt-4 grid max-h-80 gap-3 overflow-auto">
+              {plan.scenes.map((scene, i) => (
+                <li key={i} className="flex gap-3 rounded-xl border border-ink-800 bg-ink-950 p-3 text-sm">
+                  <span className="font-mono text-signal-400">{String(i + 1).padStart(2, '0')}</span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-ink-300">{scene.asset || 'Generated title card'}</p>
+                    {scene.line && <p className="mt-1 break-words text-ink-100">{scene.line}</p>}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
         <div>
           <h2 className="text-xl font-semibold">Exports</h2>
-          <p className="mt-1 text-sm capitalize text-ink-300" aria-live="polite">{status === 'idle' ? 'Ready when you are' : status}</p>
+          <p className="mt-1 text-sm text-ink-300" aria-live="polite">{status === 'idle' ? 'Ready when you are' : status}</p>
         </div>
-        {master?.downloadUrl && (
-          <video className="aspect-video w-full rounded-lg bg-ink-950" src={`${master.downloadUrl}&preview=1`} aria-label="Rendered video preview" controls playsInline preload="metadata" />
+        {preview?.downloadUrl && (
+          <>
+            <select className={fieldClass} aria-label="Choose export to preview" value={preview.profile} onChange={e => setPreviewProfile(e.target.value)}>
+              {clips.map(clip => <option key={clip.profile}>{clip.profile}</option>)}
+            </select>
+            <video className="max-h-[65vh] w-full rounded-lg bg-ink-950" src={`${preview.downloadUrl}&preview=1`} aria-label="Rendered video preview" controls playsInline preload="metadata" />
+          </>
         )}
         {outcome?.outputs && outcome.outputs.length > 0 && (
           <div className="grid gap-2">

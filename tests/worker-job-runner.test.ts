@@ -54,6 +54,19 @@ describe('worker job runner', () => {
     expect(spawnFn).not.toHaveBeenCalled();
   });
 
+  it('keeps generated assets inside the current render scratch directory', async () => {
+    const scratch = '/srv/exports/_work/script-Z456ab';
+    const spawn = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }));
+    const run = (directory: string, license = 'studio-generated') => runAssemblyJob(buildJob({
+      inputs: [{ path: directory + '/card.png', role: 'thumbnail_still', license }]
+    }), { config, generatedDir: scratch, spawn, fsImpl: noopFs() });
+    expect((await run(scratch, 'operator-attested')).status).toBe('rejected');
+    expect((await run('/srv/exports/_work/script-Z456ac')).status).toBe('rejected');
+    expect((await run('/srv/inputs')).status).toBe('rejected');
+    expect(spawn).not.toHaveBeenCalled();
+    expect((await run(scratch)).status).toBe('completed');
+  });
+
   it('runs every planned stage and reports the actual export set', async () => {
     const job = buildJob();
     const spawnFn: SpawnFn = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }));

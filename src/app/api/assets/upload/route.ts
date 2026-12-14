@@ -7,12 +7,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { AUTONOMOUS_WORKSPACE_ID } from '@/lib/render-input';
+import { ASSET_MAX_BYTES as MAX_BYTES } from '@/lib/studio-plan';
 import { safeFilename } from '@/lib/security';
 import { safeJoinUnderRoot } from '@/worker/path-allowlist';
 
 export const runtime = 'nodejs';
-
-const MAX_BYTES = 100 * 1024 * 1024;
 
 type AssetRole = 'narration' | 'broll' | 'music' | 'sfx' | 'caption_track' | 'thumbnail_still';
 
@@ -94,6 +93,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'invalid_input', details: parsed.error.flatten() }, { status: 400 });
   }
 
+  if (![parsed.data.userId, parsed.data.projectId].every(value => /^[a-zA-Z0-9_-]+$/.test(value))) {
+    return NextResponse.json({ error: 'unsafe_path' }, { status: 400 });
+  }
   if (parsed.data.userId === AUTONOMOUS_WORKSPACE_ID) {
     return NextResponse.json({ error: 'reserved_workspace' }, { status: 403 });
   }

@@ -1,7 +1,7 @@
 // Queue adapters used by the FFmpeg worker.
 
 import { createClient } from 'redis';
-import type { PipelineJobRequest } from '@/lib/queue-producer';
+import { workerHeartbeatKey, type PipelineJobRequest } from '@/lib/queue-producer';
 import type { JobOutcome } from './types';
 import { renderQueueInput } from '@/lib/render-input';
 import { privateUploadJob } from '@/lib/autopilot-upload-input';
@@ -157,6 +157,19 @@ export function createRedisQueueAdapter(
   let connected = false;
   let closed = false;
   let lastReapAt = 0;
+  let presence: ReturnType<typeof setInterval> | undefined;
+  let writingPresence = false;
+  async function announceWorker() {
+    if (closed || !client.isReady || writingPresence) return;
+    writingPresence = true;
+    try {
+      await client.set(workerHeartbeatKey(queueKey), '1', { EX: 45 });
+    } catch {
+      console.warn('[worker-redis] heartbeat unavailable');
+    } finally {
+      writingPresence = false;
+    }
+  }
   const heartbeatTimers = new Map<string, ReturnType<typeof setInterval>>();
 
   client.on('error', (err: Error) => {
@@ -228,6 +241,12 @@ export function createRedisQueueAdapter(
   return {
     async pop(timeoutMs = 5000) {
       await ensureConnected();
+      if (!presence) {
+        // Also announce while a long render is running. Redis expires this on crashes.
+        presence = setInterval(() => void announceWorker(), 15000);
+        presence.unref?.();
+        await announceWorker();
+      }
       await reapStaleClaims();
       const deadline = Date.now() + Math.max(0, timeoutMs);
       do {
@@ -341,6 +360,7 @@ export function createRedisQueueAdapter(
 
     async close() {
       closed = true;
+      clearInterval(presence);
       for (const jobId of heartbeatTimers.keys()) stopHeartbeat(jobId);
       if (client.isOpen) await client.quit();
       connected = false;

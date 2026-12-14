@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Keep the proxy body cap above a 100 MiB asset plus multipart overhead.
+  experimental: { proxyClientMaxBodySize: 101 * 1024 * 1024 },
   poweredByHeader: false,
   images: { unoptimized: true },
   async headers() {

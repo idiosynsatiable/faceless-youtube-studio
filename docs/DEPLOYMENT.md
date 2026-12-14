@@ -6,6 +6,12 @@ Copy `.env.example` to `.env` and set `STUDIO_ACCESS_PASSWORD` to a unique value
 
 Compose uses named volumes for uploads, exports, PostgreSQL, and Redis. The server and worker share the media paths inside the app container. Use the separate Dockerfiles only for hosts where both services can mount the same media filesystem. The production smoke runs against a local or CI Redis instance using `npm run test:studio-smoke` after a build.
 
+## Check render readiness
+
+The public `/api/health` route checks the web process. The owner-only `/api/render/ready` route checks the producer connection and a worker heartbeat renewed every 15 seconds. A 200 response means Redis is reachable and a worker has checked in within 45 seconds. A 503 response distinguishes a disabled queue, unreachable Redis and a missing worker. Studio polls readiness and checks again before uploading files. If Redis restarts, the producer reconnects on demand without replaying a previous publish request.
+
+Deploy both worker and web changes together. An older worker will not send the new heartbeat. A heartbeat alone cannot verify volume permissions or codecs. Render and download a short test video before authorizing live use.
+
 ## Railway
 
 Use the existing `web` service with one replica and the repository's root `Dockerfile`. Let the Docker command launch the service and set `/api/health` as the HTTP healthcheck. The Docker command owns the lifecycle of the web server and worker.

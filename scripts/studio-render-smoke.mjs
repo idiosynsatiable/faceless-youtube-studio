@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -101,6 +101,11 @@ try {
   await redis.connect();
   await waitFor(() => fetch(origin + '/api/health', { signal: AbortSignal.timeout(3000) }).then((response) => response.ok).catch(() => false), 45_000);
   assert.equal((await fetch(origin + '/studio')).status, 401);
+  assert.equal((await fetch(origin + '/api/render/ready')).status, 401);
+  await waitFor(async () => {
+    const response = await studioFetch('/api/render/ready');
+    return response.ok && (await response.json()).state === 'ready';
+  }, 20_000);
   const studioPage = await studioFetch('/studio');
   assert.equal(studioPage.status, 200);
   const studioHtml = await studioPage.text();
@@ -122,7 +127,12 @@ try {
     script: 'In winter, watch how the brightest stars form recognizable patterns. Start with Orion and find the three bright stars in its belt. Try a dark location, look up, and give your eyes time to adjust. With a simple map, you can spot the same pattern again tomorrow.',
     storyboardScenes: 3, shortsCount: 1, shortDurationSeconds: 15
   };
-  const outputs = await render(scriptInputs);
+  const inputs = path.join(env.WORKER_INPUT_ALLOWLIST, workspace, scriptInputs.projectId);
+  await mkdir(inputs, { recursive: true });
+  await chmod(inputs, 0o555);
+  const outputs = await render(scriptInputs).finally(() => chmod(inputs, 0o755));
+  assert.deepEqual(await readdir(inputs), []);
+  assert.ok(!(await readdir(path.join(env.WORKER_OUTPUT_ROOT, '_work'))).some(name => name.startsWith('script-')));
   assert.equal(outputs.length, 5);
 
   const master = outputs.find((entry) => entry.profile === 'YouTube long-form 16:9');
@@ -174,7 +184,7 @@ try {
     return true;
   }, 20_000);
 
-  console.log('Studio smoke passed: owner access, script narration, 1080p master, vertical Short, timed captions, thumbnail, ranged preview, uploaded-still render, and autopilot policy.');
+  console.log('Studio smoke passed: owner access, worker readiness, read-only inputs, script narration, 1080p master, vertical Short, timed captions, thumbnail, ranged preview, uploaded-still render, and autopilot policy.');
 } catch (error) {
   console.error(logs.join('').slice(-12000));
   throw error;

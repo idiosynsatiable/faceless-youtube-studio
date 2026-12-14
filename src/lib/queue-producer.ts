@@ -43,7 +43,14 @@ export interface QueueEnqueueResult {
   queueKey?: string;
 }
 
+export type RenderReadiness = 'ready' | 'queue_disabled' | 'queue_unavailable' | 'worker_offline';
+
+export function workerHeartbeatKey(queueKey: string) {
+  return queueKey + ':worker-heartbeat';
+}
+
 export interface QueueProducer {
+  renderReadiness?(): Promise<RenderReadiness>;
   enqueue(request: PipelineJobRequest): Promise<QueueEnqueueResult>;
   close(): Promise<void>;
 }

@@ -11,6 +11,8 @@ import { verifyAutonomousExports } from './export-quality';
 
 export interface JobRunnerOptions {
   config: WorkerConfig;
+  /** Private directory created by this render's hydration, never taken from the queue. */
+  generatedDir?: string;
   spawn?: SpawnFn;
   fsImpl?: {
     mkdir: (p: string, opts: { recursive: boolean }) => Promise<void>;
@@ -45,19 +47,27 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
   const fsImpl = options.fsImpl ?? DEFAULT_FS;
 
   const validatedInputs: { path: string; role: string }[] = [];
+  const scratch = options.generatedDir;
+  const generatedRoot = scratch && path.dirname(scratch) === path.join(options.config.outputsRoot, '_work')
+    && /^script-[A-Za-z0-9]{6}$/.test(path.basename(scratch)) ? [scratch] : [];
   for (const input of job.inputs) {
-    const validated = validateInputPath(input.path, options.config.inputsAllowlist);
-    if (!validated.ok || !validated.resolved) {
+    const allowed = input.license === 'studio-generated' ? generatedRoot : options.config.inputsAllowlist;
+    const validated = validateInputPath(input.path, allowed);
+    const resolved = validated.resolved;
+    // Check the real file too. Only test doubles may skip filesystem access.
+    const real = !options.fsImpl && validated.ok && resolved ? await fs.realpath(resolved).catch(() => '') : resolved;
+    if (!validated.ok || !resolved || !real || !validateInputPath(real, allowed).ok) {
+      const reason = validated.reason ?? (real ? 'invalid file location' : 'unreadable file');
       return {
         jobId: job.id,
         status: 'rejected',
         outputs: [],
-        log: [`input rejected: ${input.path} (${validated.reason})`],
-        errorMessage: `input rejected: ${input.path} (${validated.reason})`,
+        log: [`input rejected: ${input.path} (${reason})`],
+        errorMessage: `input rejected: ${path.basename(input.path)} (${reason})`,
         errorCategory: 'invalid_input_path'
       };
     }
-    validatedInputs.push({ path: validated.resolved, role: input.role });
+    validatedInputs.push({ path: real, role: input.role });
   }
 
   if (!validatedInputs.some((input) => input.role === 'broll' || input.role === 'thumbnail_still')) {
