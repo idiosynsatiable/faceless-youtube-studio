@@ -3,6 +3,7 @@ import YouTubeConnectionPanel from '@/components/YouTubeConnectionPanel';
 import LocalTime from '@/components/LocalTime';
 import { readProductionActivity } from '@/autonomy/production-state';
 import { DEFAULT_INTERESTS, LANES } from '@/autonomy/editorial';
+import { firecrawlStatus } from '@/lib/firecrawl-connection';
 import { loadConfig } from '@/lib/config';
 import { outputDownloadUrl } from '@/lib/render-downloads';
 import { profileForUpload, uploadAsset, uploadReviewPath } from '@/lib/autopilot-upload-input';
@@ -20,8 +21,10 @@ export default async function AutopilotPage() {
   const config = loadConfig();
   const activity = await readProductionActivity(config.redisUrl).catch(() => null);
   const enabled = config.autonomy.enabled && config.production.outputMode === 'render';
+  const researchAccount = await firecrawlStatus();
+  const needsResearchAccount = ['none','unavailable'].includes(researchAccount.kind);
   const missing = [
-    !config.production.firecrawlKey && 'Firecrawl',
+    needsResearchAccount && 'Firecrawl',
     !config.ai.enabled && 'OpenAI',
     !config.redisUrl && 'Redis'
   ].filter(Boolean);
@@ -41,6 +44,9 @@ export default async function AutopilotPage() {
           <p className="text-sm text-ink-300">{enabled
             ? (missing.length ? `Waiting for ${missing.join(', ')} configuration.` : `Checks every ${config.autonomy.intervalMinutes} minutes.`)
             : config.autonomy.enabled ? 'Legacy publishing controller selected.' : 'Production is disabled in the server settings.'}</p>
+          <a className="inline-flex items-center text-sm font-medium text-signal-400" href="/settings/firecrawl">
+            {needsResearchAccount ? 'Connect Firecrawl' : 'Manage Firecrawl'} →
+          </a>
           {activity === null && <p className="text-sm text-red-200">Production activity is temporarily unavailable.</p>}
           {cycle && <p className="border-t border-ink-800 pt-3 text-sm">
             <span className="font-semibold capitalize">{cycle.status}</span>

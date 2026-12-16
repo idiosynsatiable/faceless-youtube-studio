@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createFirecrawlResearch, type SearchHit } from '@/lib/firecrawl-research';
 import { config, type RuntimeConfig } from '@/lib/config';
+import { firecrawlCredential } from '@/lib/firecrawl-connection';
 import { requestJson } from '@/lib/openai-json';
 import { generateEditorialImage } from '@/lib/openai-media';
 import { animateEditorialImage } from '@/lib/runway-video';
@@ -95,12 +96,19 @@ async function writeEpisodeArtwork(
   return design;
 }
 
-export async function runProductionTick(dependencies: ProductionDependencies = { options: config }): Promise<LatestCycle> {
+export async function runProductionTick(input?: ProductionDependencies): Promise<LatestCycle> {
+  const dependencies: ProductionDependencies = input ?? { options: config };
   const { options } = dependencies;
-  const { firecrawlKey, youtubeDataKey, region, voice } = options.production;
+  const { youtubeDataKey, region, voice } = options.production;
   const now = dependencies.now?.() ?? new Date();
   const at = now.toISOString();
   if (!options.autonomy.enabled) return { status: 'disabled', at, reason: 'Autonomous production is disabled.' };
+  // Pull the current grant at the start of each live run. Dependency-injected
+  // runs never consult production credentials.
+  let firecrawlKey = options.production.firecrawlKey;
+  if (!input && !firecrawlKey && options.ai.enabled && options.redisUrl) {
+    firecrawlKey = await firecrawlCredential().catch(() => '');
+  }
   if (!firecrawlKey || !options.ai.enabled || !options.redisUrl) {
     return { status: 'skipped', at, reason: 'Firecrawl, OpenAI and Redis are required for research-driven production.' };
   }

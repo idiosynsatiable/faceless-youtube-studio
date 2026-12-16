@@ -5,6 +5,13 @@ export default function SettingsPage() {
   return (
     <AppShell>
       <h1 className="text-3xl font-semibold">Settings</h1>
+      <a className="card flex items-center justify-between gap-4 hover:border-signal-400" href="/settings/firecrawl">
+        <div>
+          <h2 className="text-lg font-semibold">Firecrawl</h2>
+          <p className="text-sm text-ink-300">Connect your research account and check team credits.</p>
+        </div>
+        <span className="text-signal-400">Connect or manage →</span>
+      </a>
       <div className="card space-y-3">
         <h2 className="text-lg font-semibold">Integrations</h2>
         <p className="text-sm">YouTube OAuth: <span className={config.youtube.enabled ? 'text-signal-500' : 'text-ink-300'}>{config.youtube.enabled ? 'configured' : 'disabled-safe mode'}</span></p>

@@ -41,6 +41,33 @@ try {
   }, 90000);
   stage = 'owner access';
   assert.equal((await local('/api/render/ready', {}, false)).status, 401);
+  // Verify the owner connection page from inside the service. Do not send an
+  // API key, contact Firecrawl, or log any authorization or grant material.
+  if (process.env.NEXT_PUBLIC_APP_URL?.startsWith('https://')) {
+    stage = 'Firecrawl owner access';
+    const link = '/api/firecrawl';
+    const read = (route, owner) => fetch(origin + route, {
+      headers: owner ? { authorization } : {}, redirect: 'error', signal: AbortSignal.timeout(12000)
+    });
+    assert.equal((await read(link, false)).status, 401);
+    assert.equal((await read('/settings/firecrawl', false)).status, 401);
+    const meta = await read(link + '/client', false);
+    const publicOrigin = new URL(process.env.NEXT_PUBLIC_APP_URL).origin;
+    assert.equal((await meta.json()).client_id, publicOrigin + link + '/client');
+    const state = await (await read(link, true)).json();
+    assert(state.ok && ['key','oauth','environment','none'].includes(state.connection.kind));
+    assert.deepEqual(Object.keys(state.connection).sort(), ['checkedAt','kind','planCredits','remainingCredits']);
+    assert.equal((await read('/settings/firecrawl', true)).status, 200);
+    const challenge = await fetch(origin + link + '/start', {
+      method: 'POST', redirect: 'manual', headers: { authorization, Origin: publicOrigin }, signal: AbortSignal.timeout(12000)
+    });
+    assert.equal(challenge.status, 303);
+    const target = new URL(challenge.headers.get('location'));
+    assert.equal(target.origin, 'https://www.firecrawl.dev');
+    assert.equal(target.searchParams.get('redirect_uri'), publicOrigin + link + '/callback');
+    assert.equal(target.searchParams.get('code_challenge_method'), 'S256');
+    console.log('[studio-check] PASS Firecrawl owner gate, storage status, settings and authorization redirect');
+  }
   let previous = await readFile(receipt, 'utf8').then(JSON.parse).catch(e => {
     if (e.code !== 'ENOENT') throw e;
     return null;

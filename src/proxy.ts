@@ -22,7 +22,7 @@ async function matchesCredentials(authorization: string | null, password: string
 
 export async function proxy(request: NextRequest) {
   const route = request.nextUrl.pathname;
-  if (['/', '/pricing', '/api/health', '/api/billing/webhook', '/api/youtube/callback', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'].includes(route)) {
+  if (['/', '/pricing', '/api/health', '/api/firecrawl/client', '/api/billing/webhook', '/api/youtube/callback', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'].includes(route)) {
     return NextResponse.next();
   }
 
