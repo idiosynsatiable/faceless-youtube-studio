@@ -1,3 +1,4 @@
+import YouTubeClientImport from './YouTubeClientImport';
 import LocalTime from '@/components/LocalTime';
 import { loadConfig } from '@/lib/config';
 import { readYouTubeConnection } from '@/lib/youtube-connection';
@@ -5,6 +6,8 @@ import { readYouTubeConnection } from '@/lib/youtube-connection';
 export default async function YouTubeConnectionPanel({ destination }: { destination: 'autopilot' | 'uploads' }) {
   const config = loadConfig();
   const account = await readYouTubeConnection(config);
+  const canImport = account.status === 'setup' && account.missing.length === 1 &&
+    !config.youtube.clientId && !config.youtube.clientSecret && !!config.redisUrl;
   const connectUrl = '/api/youtube/oauth?connect=1&returnTo=' + destination;
   const studioUrl = account.status === 'saved'
     ? 'https://studio.youtube.com/channel/' + encodeURIComponent(account.channelId)
@@ -18,8 +21,10 @@ export default async function YouTubeConnectionPanel({ destination }: { destinat
           {account.name} · Approved through Google <LocalTime dateTime={account.verifiedAt} />
         </p>
       )}
-      {account.status === 'setup' && <p className="text-sm text-ink-300">Server setup needs {account.missing.join(', ')}.</p>}
-      {account.status === 'unavailable' && <p className="text-sm text-ink-300">Channel storage is unavailable. Check PostgreSQL and the app migrations.</p>}
+      {account.status === 'setup' && !canImport && <p className="text-sm text-ink-300">Server setup needs {account.missing.join(', ')}.</p>}
+      {canImport && (destination === 'uploads' ? <YouTubeClientImport redirectUri={config.youtube.redirectUri} /> :
+        <a href="/uploads" className="btn-primary">Set up YouTube</a>)}
+      {account.status === 'unavailable' && <p className="text-sm text-ink-300">Channel storage is unavailable. Check Redis, PostgreSQL and the app migrations.</p>}
       {account.status === 'disconnected' && <p className="text-sm text-ink-300">Choose the configured channel in Google to connect it.</p>}
       <div className="flex flex-wrap items-center gap-2">
         {(account.status === 'saved' || account.status === 'disconnected') && <a className="btn-primary" href={connectUrl}>{account.status === 'saved' ? 'Reconnect YouTube' : 'Connect YouTube'}</a>}

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { randomBytes } from 'node:crypto';
+import { youtubeClient } from '@/lib/youtube-client-store';
 import { config } from '@/lib/config';
 import { YOUTUBE_RETURN_COOKIE, youtubeConnectionSetup, youtubeReturnPath } from '@/lib/youtube-connection';
 import { buildAuthorizeUrl, disabledOAuthResponse } from '@/lib/youtube-oauth';
@@ -8,11 +9,13 @@ export const runtime = 'nodejs';
 
 export async function GET(request: Request) {
   const state = randomBytes(16).toString('hex');
-  const url = buildAuthorizeUrl(state);
+  const youtube = await youtubeClient(config).catch(() => null);
+  if (!youtube) return NextResponse.json({ ok: false, reason: 'storage_unavailable' }, { status: 503 });
+  const url = buildAuthorizeUrl(state, undefined, youtube);
   if (!url) {
     return NextResponse.json(disabledOAuthResponse, { status: 503 });
   }
-  const missing = youtubeConnectionSetup(config);
+  const missing = youtubeConnectionSetup({ ...config, youtube });
   if (missing.length) {
     return NextResponse.json({ ok: false, reason: 'connection_setup_required', missing }, { status: 503 });
   }

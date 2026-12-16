@@ -66,6 +66,23 @@ try {
     assert.equal(target.origin, 'https://www.firecrawl.dev');
     assert.equal(target.searchParams.get('redirect_uri'), publicOrigin + link + '/callback');
     assert.equal(target.searchParams.get('code_challenge_method'), 'S256');
+    stage = 'YouTube import access';
+    assert.equal((await read('/uploads', false)).status, 401);
+    const guard = await fetch(origin + '/api/youtube/client', {
+      method: 'POST', headers: { Origin: publicOrigin, 'Content-Type': 'application/json' },
+      body: '{}', redirect: 'error', signal: AbortSignal.timeout(8000)
+    });
+    assert.equal(guard.status, 401);
+    const uploads = await read('/uploads', true);
+    assert.equal(uploads.status, 200);
+    const html = await uploads.text();
+    assert(html.includes('YouTube channel'));
+    if (html.includes('Set up YouTube with Google Cloud')) {
+      assert(html.includes(publicOrigin + '/api/youtube/callback'));
+      console.log('[studio-check] PASS owner-only Google client import and Studio callback');
+    } else {
+      console.log('[studio-check] PASS owner-only YouTube page and client import access control');
+    }
     stage = 'phone setup isolation';
     const page = await read('/connect/firecrawl', false);
     assert.equal(page.status, 200);

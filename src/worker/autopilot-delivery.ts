@@ -1,5 +1,6 @@
 import type { PrivateUploadJob } from '@/lib/autopilot-upload-input';
 import { config as settings } from '@/lib/config';
+import { youtubeClient } from '@/lib/youtube-client-store';
 import { decryptSecret } from '@/lib/crypto-vault';
 import { getPrisma } from '@/lib/db';
 import { verifyTargetChannel, type FetchLike } from '@/lib/youtube-client';
@@ -21,7 +22,7 @@ const guidance: Record<YouTubeUploadFailure['reason'], string> = {
 };
 
 async function getRefreshToken(channelId: string): Promise<string | null> {
-  if (youtubeConnectionSetup(settings).length ||
+  if (youtubeConnectionSetup({ ...settings, youtube: await youtubeClient(settings) }).length ||
       (settings.autonomy.targetChannelId && settings.autonomy.targetChannelId !== channelId)) return null;
   const channel = await getPrisma()?.channel.findFirst({
     where: { user: { email: YOUTUBE_OPERATOR_EMAIL }, oauthConnected: true, youtubeChannelId: channelId },

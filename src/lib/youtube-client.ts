@@ -1,6 +1,7 @@
 // YouTube + Google OAuth REST client.
 // Pure fetch, with injectable transport for deterministic tests.
 
+import { youtubeClient } from './youtube-client-store';
 import { config } from './config';
 import { channelMatchesTarget } from './channel-lock';
 
@@ -38,8 +39,8 @@ export class YouTubeClientError extends Error {
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const CHANNELS_URL = 'https://www.googleapis.com/youtube/v3/channels';
 
-function ensureConfigured(): void {
-  if (!config.youtube.enabled) {
+function ensureConfigured(client: typeof config.youtube): void {
+  if (!client.enabled) {
     throw new YouTubeClientError('YouTube OAuth is not configured (YOUTUBE_CLIENT_ID / SECRET missing).');
   }
 }
@@ -57,13 +58,14 @@ function parseChannel(payload: unknown): YouTubeChannelInfo {
   };
 }
 
-export async function exchangeAuthorizationCode(code: string, fetchImpl: FetchLike = fetch): Promise<OAuthTokenSet> {
-  ensureConfigured();
+export async function exchangeAuthorizationCode(code: string, fetchImpl: FetchLike = fetch, client?: typeof config.youtube): Promise<OAuthTokenSet> {
+  client ??= await youtubeClient(config);
+  ensureConfigured(client);
   const body = new URLSearchParams({
     code,
-    client_id: config.youtube.clientId,
-    client_secret: config.youtube.clientSecret,
-    redirect_uri: config.youtube.redirectUri,
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    redirect_uri: client.redirectUri,
     grant_type: 'authorization_code'
   });
   const res = await fetchImpl(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
@@ -81,11 +83,12 @@ export async function exchangeAuthorizationCode(code: string, fetchImpl: FetchLi
 }
 
 export async function refreshAccessToken(refreshToken: string, fetchImpl: FetchLike = fetch): Promise<RefreshedAccessToken> {
-  ensureConfigured();
+  const client = await youtubeClient(config);
+  ensureConfigured(client);
   const body = new URLSearchParams({
     refresh_token: refreshToken,
-    client_id: config.youtube.clientId,
-    client_secret: config.youtube.clientSecret,
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
     grant_type: 'refresh_token'
   });
   const res = await fetchImpl(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });

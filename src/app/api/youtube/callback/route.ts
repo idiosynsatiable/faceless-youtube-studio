@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { youtubeClient } from '@/lib/youtube-client-store';
 import { config } from '@/lib/config';
 import { getPrisma } from '@/lib/db';
 import {
@@ -51,14 +52,16 @@ async function finishConnection(request: NextRequest, searchParams: URLSearchPar
   }
   if (!code) return NextResponse.json({ ok: false, reason: 'missing_parameters' }, { status: 400 });
 
-  const missing = youtubeConnectionSetup(config);
+  const youtube = await youtubeClient(config).catch(() => null);
+  if (!youtube) return NextResponse.json({ ok: false, reason: 'storage_unavailable' }, { status: 503 });
+  const missing = youtubeConnectionSetup({ ...config, youtube });
   if (missing.length) {
     return NextResponse.json({ ok: false, reason: 'connection_setup_required', missing }, { status: 503 });
   }
 
   let tokens;
   try {
-    tokens = await exchangeAuthorizationCode(code, googleFetch);
+    tokens = await exchangeAuthorizationCode(code, googleFetch, youtube);
   } catch (err) {
     const message = err instanceof YouTubeClientError ? err.message : 'token exchange failed';
     return NextResponse.json(

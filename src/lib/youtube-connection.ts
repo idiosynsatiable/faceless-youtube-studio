@@ -1,4 +1,5 @@
 import type { RuntimeConfig } from './config';
+import { youtubeClient } from './youtube-client-store';
 import { getPrisma } from './db';
 
 export const YOUTUBE_OPERATOR_EMAIL = process.env.OPERATOR_EMAIL ?? 'operator@faceless-studio.local';
@@ -42,7 +43,9 @@ export function youtubeConnectionSetup(config: Pick<RuntimeConfig, 'appUrl' | 'y
 }
 
 export async function readYouTubeConnection(config: RuntimeConfig) {
-  const missing = youtubeConnectionSetup(config);
+  const youtube = await youtubeClient(config).catch(() => null);
+  if (!youtube) return { status: 'unavailable' as const };
+  const missing = youtubeConnectionSetup({ ...config, youtube });
   if (missing.length) return { status: 'setup' as const, missing };
   const prisma = getPrisma();
   if (!prisma) return { status: 'unavailable' as const };
