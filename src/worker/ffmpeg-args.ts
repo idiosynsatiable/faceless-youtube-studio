@@ -67,6 +67,21 @@ function scaleFilter(width: number, height: number): string {
   return `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
 }
 
+// zoompan snaps the moving crop to whole chroma samples. The portrait crop
+// then magnifies those steps. Reproject a centered rectangle at subpixel
+// precision on the existing 1080p canvas, without an oversized intermediate.
+function stillMotion(scene: AssemblyPlan['timeline'][number]): string {
+  if (scene.motion !== 'push-in' && scene.motion !== 'pull-back') return '';
+  const last = Math.max(1, Math.round(scene.durationSeconds * 30) - 1);
+  const zoom = scene.motion === 'push-in' ? `(1+0.07*on/${last})` : `(1.07-0.07*on/${last})`;
+  const left = `W/2-W/2/${zoom}`, right = `W/2+W/2/${zoom}`;
+  const top = `H/2-H/2/${zoom}`, bottom = `H/2+H/2/${zoom}`;
+  // Set the output cadence before evaluating the frame number. Looped
+  // image inputs normally arrive at 25 fps.
+  return `,fps=30,format=yuv420p,perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}` +
+    `:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:sense=source:eval=frame:interpolation=linear`;
+}
+
 function localMediaArgs(): SafeArg[] {
   return ['-y', '-loglevel', 'error', '-filter_threads', '2'];
 }
@@ -90,12 +105,7 @@ export function buildNormalizeArgs(ctx: BuildContext, plan: AssemblyPlan): Stage
     const baseScale = scaleFilter(1920, 1080);
     const still = input.role === 'thumbnail_still';
     const loopClip = !still && /^shot-\d{2}\.mp4$/.test(path.basename(input.path)) && scene.motion !== undefined;
-    const motion = Math.max(1, Math.round(scene.durationSeconds * 30));
-    const zoom = scene.motion === 'push-in' ? `1+0.07*on/${motion}` :
-      scene.motion === 'pull-back' ? `1.07-0.07*on/${motion}` : null;
-    const picture = still && zoom
-      ? `${baseScale},zoompan=z=${zoom}:x=iw/2-iw/zoom/2:y=ih/2-ih/zoom/2:d=1:s=1920x1080:fps=30`
-      : baseScale;
+    const picture = still ? baseScale + stillMotion(scene) : baseScale;
     const videoFilter = still || loopClip ? picture : `${baseScale},tpad=stop_mode=clone:stop_duration=${duration}`;
     const args: SafeArg[] = [
       ...localMediaArgs(),
