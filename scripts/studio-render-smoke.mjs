@@ -106,6 +106,9 @@ try {
     const response = await studioFetch('/api/render/ready');
     return response.ok && (await response.json()).state === 'ready';
   }, 20_000);
+  const heartbeat = await fetch(origin + '/api/health?check=quick-cut');
+  assert.deepEqual(await heartbeat.json(), { service: 'faceless-youtube-studio', active: true, worker: true });
+  assert.equal(heartbeat.headers.get('access-control-allow-origin'), 'https://faceless-studio.idiosynsatiable.chatgpt.site');
   const studioPage = await studioFetch('/studio');
   assert.equal(studioPage.status, 200);
   const studioHtml = await studioPage.text();

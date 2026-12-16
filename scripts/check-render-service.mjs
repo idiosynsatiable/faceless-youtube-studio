@@ -2,8 +2,9 @@
 // The volume receipt prevents another render on restart and verifies the exact bytes again.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
@@ -78,9 +79,19 @@ try {
   if (restored) assert.equal(sha256, previous.sha256);
   stage = 'codecs';
   const ffprobe = process.env.FFPROBE_BINARY || '/usr/bin/ffprobe';
-  const streams = JSON.parse(execFileSync(ffprobe, ['-v','error','-show_entries','stream=codec_name,width,height','-of','json','pipe:0'], { input: bytes })).streams;
-  assert(streams.some(s => s.codec_name === 'h264' && s.width === 1920 && s.height === 1080));
-  assert(streams.some(s => s.codec_name === 'aac'));
+  const scratch = await mkdtemp(path.join(tmpdir(), 'studio-check-'));
+  try {
+    // MP4 probing must be seekable. ffprobe can close a pipe early on a fast-start MP4.
+    const localFile = path.join(scratch, 'verification.mp4');
+    await writeFile(localFile, bytes, {flag:'wx', mode:0o600});
+    const streams = JSON.parse(execFileSync(ffprobe, ['-v','error','-show_entries','stream=codec_name,width,height','-of','json',localFile], {encoding:'utf8'})).streams;
+    stage = 'video profile';
+    assert(streams.some(s => s.codec_name === 'h264' && s.width === 1920 && s.height === 1080));
+    stage = 'audio profile';
+    assert(streams.some(s => s.codec_name === 'aac'));
+  } finally {
+    await rm(scratch, {recursive:true,force:true});
+  }
   await save({ jobId: previous.jobId, sha256 });
   console.log('[studio-check] PASS 1080p H264/AAC, owner gate, background worker and download. ' +
     (restored ? 'Redis and persisted media matched.' : 'Volume receipt saved.') + ' sha256=' + sha256);
