@@ -1,3 +1,4 @@
+import { readConnectionInput } from '@/lib/connection-input';
 import {
   checkFirecrawl, connectKey, ConnectionError, disconnectFirecrawl,
   firecrawlStatus, isOwnerMutation, isOwnerRequest
@@ -17,25 +18,8 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!isOwnerMutation(request)) return respond({ ok: false, error: 'unauthorized' }, 403);
-  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
-    || Number(request.headers.get('content-length')) > 2048 || !request.body) return badInput();
-  const reader = request.body.getReader();
-  let input;
-  try {
-    const decoder = new TextDecoder('utf-8', { fatal: true });
-    let total = 0, body = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > 2048) {
-        await reader.cancel();
-        return badInput();
-      }
-      body += decoder.decode(value, { stream: true });
-    }
-    input = JSON.parse(body + decoder.decode());
-  } catch { return badInput(); }
+  const input = await readConnectionInput(request);
+  if (!input) return badInput();
   try {
     let connection;
     if (input?.action === 'save' && typeof input.key === 'string') connection = await connectKey(input.key);

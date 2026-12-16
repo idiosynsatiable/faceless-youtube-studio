@@ -22,6 +22,17 @@ async function matchesCredentials(authorization: string | null, password: string
 
 export async function proxy(request: NextRequest) {
   const route = request.nextUrl.pathname;
+  // The phone setup page serves a blank form. The dedicated endpoint has
+  // its own expiring, insert-only device authorization, never a Studio login.
+  if ((route === '/connect/firecrawl' && ['GET', 'HEAD'].includes(request.method)) ||
+      (route === '/api/firecrawl/pair' && request.method === 'POST')) {
+    const setup = NextResponse.next();
+    setup.headers.set('Cache-Control', 'private, no-store');
+    setup.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    setup.headers.set('Referrer-Policy', 'same-origin');
+    setup.headers.set('Content-Security-Policy', "frame-ancestors 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'");
+    return setup;
+  }
   if (['/', '/pricing', '/api/health', '/api/firecrawl/client', '/api/billing/webhook', '/api/youtube/callback', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'].includes(route)) {
     return NextResponse.next();
   }

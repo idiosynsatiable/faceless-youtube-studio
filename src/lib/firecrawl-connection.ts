@@ -10,7 +10,7 @@ const STORE = 'faceless:integrations:firecrawl:v1';
 const LOCK = STORE + ':lock';
 type Grant = OAuthGrant | { kind: 'key'; accessToken: string };
 type Balance = { remainingCredits: number | null; planCredits: number | null; checkedAt: string | null };
-type RecordData = { grant: Grant; balance: Balance };
+type RecordData = { grant: Grant; balance: Balance; pairedBy?: string };
 type PublicStatus = Balance & { kind: Grant['kind'] | 'none' | 'unavailable' | 'environment' };
 const empty: Balance = { remainingCredits: null, planCredits: null, checkedAt: null };
 type Client = ReturnType<typeof productionRedis>;
@@ -66,7 +66,18 @@ if ARGV[2] == '' then redis.call('DEL', KEYS[2])
 else redis.call('SET', KEYS[2], ARGV[2]) end
 return 1`;
 const release = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
-type Write = (item: RecordData | null) => Promise<void>;
+// This branch may only insert a new encrypted connection. Spend its approval
+// atomically with the write and keep the receipt even after an owner disconnects.
+const insertOnce = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+if redis.call('EXISTS', KEYS[2], KEYS[3]) > 0 then return 0 end
+local now = redis.call('TIME')
+if tonumber(now[1])*1000+math.floor(tonumber(now[2])/1000) >= tonumber(ARGV[3]) then return 0 end
+redis.call('SET', KEYS[3], 'used', 'PXAT', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2])
+return 1`;
+type Pair = { marker: string; expires: number };
+type Write = (item: RecordData | null, pair?: Pair) => Promise<void>;
 async function exclusive<T>(fn: (client: Client, save: Write) => Promise<T>): Promise<T> {
   if (config.production.firecrawlKey) throw new ConnectionError('environment');
   if (!config.redisUrl) throw new ConnectionError('unavailable');
@@ -78,8 +89,15 @@ async function exclusive<T>(fn: (client: Client, save: Write) => Promise<T>): Pr
     await client.connect();
     acquired = await client.set(LOCK, lease, { NX: true, PX: 60_000 }) === 'OK';
     if (!acquired) throw new ConnectionError('limited');
-    const save: Write = async item => {
+    const save: Write = async (item, pair) => {
       const envelope = item ? JSON.stringify(encryptSecret(JSON.stringify(item), secret)) : '';
+      if (pair) {
+        if (!item || !envelope || Date.now() >= pair.expires ||
+            await client.eval(insertOnce, {
+              keys: [LOCK, STORE, pair.marker], arguments: [lease, envelope, String(pair.expires)]
+            }) !== 1) throw new ConnectionError('missing');
+        return;
+      }
       if (await client.eval(commit, { keys: [LOCK, STORE], arguments: [lease, envelope] }) !== 1) {
         throw new ConnectionError('unavailable');
       }
@@ -145,10 +163,14 @@ export async function connectOAuth(grant: OAuthGrant) {
   return connect(grant);
 }
 
-export async function connectKey(value: string) {
+function validateKey(value: string) {
   const key = value.trim();
   if (!/^fc-[A-Za-z0-9._~-]{8,512}$/.test(key)) throw new ConnectionError('invalid_key');
-  return connect({ kind: 'key', accessToken: key });
+  return key;
+}
+
+export async function connectKey(value: string) {
+  return connect({ kind: 'key', accessToken: validateKey(value) });
 }
 
 async function current(client: Client, save: Write): Promise<RecordData> {
@@ -183,4 +205,43 @@ export async function disconnectFirecrawl(): Promise<PublicStatus> {
 export async function firecrawlCredential(): Promise<string> {
   if (config.production.firecrawlKey) return config.production.firecrawlKey;
   return exclusive(async (client, save) => (await current(client, save)).grant.accessToken);
+}
+
+// The operator approves only the phone's short public fingerprint and an
+// absolute deadline via the authenticated deployment control plane. The raw
+// device nonce never goes in a URL, configuration, application log or response.
+function approval() {
+  const match = /^([a-f0-9]{16}):([0-9]{13})$/.exec(process.env.FIRECRAWL_PAIR_APPROVAL ?? '');
+  if (!match || !process.env.STUDIO_ACCESS_PASSWORD || process.env.STUDIO_ACCESS_PASSWORD.length < 16) return null;
+  const expires = Number(match[2]);
+  const now = Date.now();
+  if (expires <= now || expires - now > 30 * 60_000) return null;
+  const fingerprint = Buffer.from(match[1], 'hex');
+  const marker = STORE + ':pair:' + createHash('sha256').update(match[0]).digest('hex');
+  return { fingerprint, expires, marker };
+}
+
+type PairResult = { ready: true } | { saved: true } | { closed: true }
+  | Pick<Balance, 'remainingCredits' | 'planCredits'> | null;
+
+export async function pairFirecrawl(device: string, supplied?: string): Promise<PairResult> {
+  const pair = approval();
+  if (!pair || !/^[a-f0-9]{64}$/.test(device)) return null;
+  const hash = createHash('sha256').update(Buffer.from(device, 'hex')).digest();
+  if (!timingSafeEqual(pair.fingerprint, hash.subarray(0, 8))) return null;
+  // Nothing contacts Redis or Firecrawl until the device proof matches.
+  return exclusive<PairResult>(async (client, save) => {
+    const stored = await read(client);
+    const used = await client.get(pair.marker);
+    if (used && stored?.pairedBy === hash.toString('hex')) return { saved: true };
+    if (used || stored) return { closed: true };
+    if (supplied === undefined) return { ready: true };
+    const key = validateKey(supplied);
+    const balance = await usage(key);
+    const again = approval();
+    if (!again || again.marker !== pair.marker) return null;
+    await save({ grant: { kind: 'key', accessToken: key }, balance, pairedBy: hash.toString('hex') }, pair);
+    console.info('[studio-check] Firecrawl phone pairing verified and stored');
+    return { remainingCredits: balance.remainingCredits, planCredits: balance.planCredits };
+  });
 }

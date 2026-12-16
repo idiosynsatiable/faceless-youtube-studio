@@ -66,6 +66,21 @@ try {
     assert.equal(target.origin, 'https://www.firecrawl.dev');
     assert.equal(target.searchParams.get('redirect_uri'), publicOrigin + link + '/callback');
     assert.equal(target.searchParams.get('code_challenge_method'), 'S256');
+    stage = 'phone setup isolation';
+    const page = await read('/connect/firecrawl', false);
+    assert.equal(page.status, 200);
+    assert((await page.text()).includes('Connect Firecrawl'));
+    const denied = await fetch(origin + link + '/pair', {
+      method: 'POST', redirect: 'manual', headers: { Origin: publicOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({device: randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')}),
+      signal: AbortSignal.timeout(12000)
+    });
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error, 'approval_required');
+    assert.equal((await read('/settings', false)).status, 401);
+    assert.equal((await read(link + '/pair', false)).status, 401);
+    if (process.env.FIRECRAWL_PAIR_APPROVAL && Number(process.env.FIRECRAWL_PAIR_APPROVAL.split(':')[1]) > Date.now()) console.log('[studio-check] Phone approval window configured');
+    console.log('[studio-check] PASS phone setup page and unapproved device rejection');
     console.log('[studio-check] PASS Firecrawl owner gate, storage status, settings and authorization redirect');
   }
   let previous = await readFile(receipt, 'utf8').then(JSON.parse).catch(e => {
