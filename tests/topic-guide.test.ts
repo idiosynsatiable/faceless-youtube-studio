@@ -1,6 +1,28 @@
 import { expect, it } from 'vitest';
+import { LANES, rankCandidates, type Signal } from '@/autonomy/editorial';
 import { createFirecrawlResearch, type SearchWindow } from '@/lib/firecrawl-research';
 import { TOPICS, discoveryPlan, focusFor, READING, FRONTIERS } from '@/autonomy/topic-guide';
+
+it('keeps weekly restrictions out of the default query wording across discovery lanes', () => {
+  const queries = [LANES.interests.query('ancient inventions'), LANES.news.query(), LANES.social.query(),
+    LANES.family.query(), ...TOPICS.map(t=>t.query), ...FRONTIERS];
+  for (const query of queries) expect(query).not.toMatch(/\b(this week|past week|last week|last 7 days|qdr:w)\b/i);
+});
+
+it('lets a durable archive lead tie a breaking story without double counting or a recency floor', () => {
+  const signals: Signal[] = ['usgs.gov','alabama.gov'].map((publisher,i)=>({
+    id:'A'+i, lane:'interests', url:'https://'+publisher, publisher, title:'Alabama history',description:'Survey',date:'1968-01-01'
+  }));
+  const base = {lane:'interests', angle:'Follow a gold rush through historic maps', audience:'general',
+    relevance:95, signalIds:['A0','A1'], demandVideoIds:[]};
+  const candidates = [
+    {...base,topic:'The old gold districts', timeliness:0, lastingInterest:95},
+    {...base,topic:'A new discovery', timeliness:95},
+    {...base,topic:'New maps of old districts', timeliness:95, lastingInterest:95},
+    {...base,topic:'A weak angle', timeliness:0, lastingInterest:5}
+  ];
+  expect(rankCandidates({candidates},signals,[],[]).map(c=>c.score)).toEqual([90,90,90,58]);
+});
 
 it('rotates through the entire catalog without repeats and gives gold every tenth search', () => {
   expect(TOPICS.length).toBe(50);
