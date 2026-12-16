@@ -11,12 +11,39 @@ function makeRequest(body: unknown): Request {
 describe('POST /api/uploads/publish (route handler)', () => {
   beforeEach(() => {
     vi.resetModules();
+    // Tests for the older project publisher explicitly opt into publish mode.
+    vi.stubEnv('AUTONOMY_OUTPUT_MODE', 'publish');
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.YOUTUBE_CLIENT_ID;
     delete process.env.YOUTUBE_CLIENT_SECRET;
     delete process.env.YOUTUBE_REDIRECT_URI;
+  });
+
+  it.each([undefined, 'render', 'unknown'])('blocks legacy transfers in %s review mode even with OAuth and an available queue', async (mode) => {
+    if (mode === undefined) delete process.env.AUTONOMY_OUTPUT_MODE;
+    else vi.stubEnv('AUTONOMY_OUTPUT_MODE', mode);
+    vi.stubEnv('YOUTUBE_CLIENT_ID', 'test-client');
+    vi.stubEnv('YOUTUBE_CLIENT_SECRET', 'test-secret');
+    const queue = await import('@/lib/queue-producer');
+    const producer = new queue.InMemoryQueueProducer();
+    queue.setQueueProducer(producer);
+    try {
+      const route = await import('@/app/api/uploads/publish/route');
+      for (const privacyStatus of ['private','unlisted','public']) {
+        const result = await route.POST(makeRequest({
+          authorization: 'user_confirmed', videoProjectId: 'abc',
+          privacyStatus, scheduledAt: '2099-02-02T13:00:00Z'
+        }));
+        expect(result.status).toBe(403);
+        expect((await result.json()).reason).toBe('review_required');
+      }
+      expect(producer.enqueued).toHaveLength(0);
+    } finally {
+      queue.setQueueProducer(null);
+    }
   });
 
   it('rejects with 401 when authorization is missing, even before checking integration', async () => {
