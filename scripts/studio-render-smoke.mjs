@@ -29,7 +29,7 @@ const env = {
   FFPROBE_BINARY: ffprobe,
   WORKER_INPUT_ALLOWLIST: path.join(root, 'inputs'),
   WORKER_OUTPUT_ROOT: path.join(root, 'exports'),
-  AUTONOMY_ENABLED: 'false'
+  AUTONOMY_ENABLED: 'false', AUTONOMY_OUTPUT_MODE: 'render'
 };
 
 const redis = createClient({ url: env.REDIS_URL, socket: { reconnectStrategy: false } });
@@ -121,6 +121,11 @@ try {
   }
   assert.equal((await studioFetch('/api/render/jobs', { method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
 
+  // The second run must verify the first render, even with a fresh checker process.
+  for (const expected of [/Volume receipt saved/, /Redis and persisted media matched/]) {
+    const output = execFileSync(process.execPath, ['scripts/check-render-service.mjs'], { env, timeout: 350000, encoding: 'utf8' });
+    assert.match(output, expected);
+  }
   const workspace = `workspace-${randomBytes(6).toString('hex')}`;
   const scriptInputs = {
     userId: workspace, projectId: 'script-project', title: 'The winter night sky',
@@ -170,6 +175,28 @@ try {
   const manual = inspect(await download(manualOutputs.find((entry) => entry.profile === 'YouTube long-form 16:9'), 'manual.mp4'));
   assert(Math.abs(Number(manual.format.duration) - 60) < 0.2);
 
+  // Check a direct request and jobs persisted before changing to review mode.
+  for (const privacyStatus of ['private', 'public', 'unlisted']) {
+    const payload = { authorization: 'user_confirmed', videoProjectId: 'old-job', privacyStatus,
+      scheduledAt: '2099-01-01T00:00:00Z' };
+    const response = await studioFetch('/api/uploads/publish', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).reason, 'review_required');
+    const id = 'legacy-' + randomBytes(8).toString('hex');
+    await redis.rPush('faceless:jobs:upload', JSON.stringify({
+      ...payload, kind: 'upload', id, enqueuedAt: new Date().toISOString()
+    }));
+    await waitFor(async () => {
+      const value = await redis.hGet('faceless:jobs:result', id);
+      if (!value) return;
+      const result = JSON.parse(value);
+      assert.equal(result.status, 'rejected');
+      assert.match(result.errorMessage, /Review the finished export/);
+      return true;
+    }, 20_000);
+  }
   const jobId = `policy-${randomBytes(8).toString('hex')}`;
   await redis.rPush('faceless:jobs:upload', JSON.stringify({
     kind: 'upload', id: jobId, videoProjectId: 'policy-check', authorization: 'owner_autopilot',

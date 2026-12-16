@@ -5,36 +5,51 @@ import {
   exchangeAuthorizationCode,
   verifyTargetChannel,
   YouTubeClientError,
+  type FetchLike,
   type YouTubeChannelInfo
 } from '@/lib/youtube-client';
 import { encryptSecret, CryptoVaultError } from '@/lib/crypto-vault';
-import { YOUTUBE_OPERATOR_EMAIL, YOUTUBE_RETURN_COOKIE, youtubeConnectionSetup, youtubeReturnPath } from '@/lib/youtube-connection';
+import {
+  YOUTUBE_OPERATOR_EMAIL, YOUTUBE_RETURN_COOKIE, hasYouTubePermissions, youtubeConnectionSetup, youtubeReturnPath
+} from '@/lib/youtube-connection';
 
 export const runtime = 'nodejs';
 
-
+const googleFetch: FetchLike = (url, init) => fetch(url, {
+  ...init, redirect: 'error', signal: AbortSignal.timeout(20_000)
+});
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const code = searchParams.get('code');
   const state = searchParams.get('state');
-  const error = searchParams.get('error');
-  if (!config.youtube.enabled) {
-    return NextResponse.json(
-      { ok: false, reason: 'integration_disabled', detail: 'YouTube OAuth is not configured.' },
-      { status: 503 }
-    );
+  const validState = !!state && /^[0-9a-f]{32}$/.test(state) &&
+    request.cookies.get('youtube_oauth_state')?.value === state;
+  const response = validState
+    ? await finishConnection(request, searchParams)
+    : NextResponse.json({ ok: false, reason: 'invalid_state' }, { status: 403 });
+  // Consume this browser's state on either outcome, but don't let a forged
+  // callback clear the cookie for an unrelated sign-in still in progress.
+  if (validState) {
+    const options = {
+      path: '/api/youtube/callback', maxAge: 0, secure: config.youtube.redirectUri.startsWith('https:'),
+      httpOnly: true, sameSite: 'lax' as const
+    };
+    response.cookies.set('youtube_oauth_state', '', options);
+    response.cookies.set(YOUTUBE_RETURN_COOKIE, '', options);
   }
-  if (error) {
-    return NextResponse.json({ ok: false, reason: 'oauth_error', detail: error }, { status: 400 });
-  }
-  if (!code || !state) {
-    return NextResponse.json({ ok: false, reason: 'missing_parameters' }, { status: 400 });
-  }
+  response.headers.set('Cache-Control', 'no-store');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  return response;
+}
 
-  if (request.cookies.get('youtube_oauth_state')?.value !== state) {
-    return NextResponse.json({ ok: false, reason: 'invalid_state' }, { status: 403 });
+async function finishConnection(request: NextRequest, searchParams: URLSearchParams) {
+  const code = searchParams.get('code');
+  if (searchParams.has('error')) {
+    return NextResponse.json({
+      ok: false, reason: 'oauth_error', detail: 'Google authorization was cancelled or denied. Reconnect from Studio.'
+    }, { status: 400 });
   }
+  if (!code) return NextResponse.json({ ok: false, reason: 'missing_parameters' }, { status: 400 });
 
   const missing = youtubeConnectionSetup(config);
   if (missing.length) {
@@ -43,7 +58,7 @@ export async function GET(request: NextRequest) {
 
   let tokens;
   try {
-    tokens = await exchangeAuthorizationCode(code);
+    tokens = await exchangeAuthorizationCode(code, googleFetch);
   } catch (err) {
     const message = err instanceof YouTubeClientError ? err.message : 'token exchange failed';
     return NextResponse.json(
@@ -52,12 +67,20 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  if (!hasYouTubePermissions(tokens.scope)) {
+    return NextResponse.json({
+      ok: false, reason: 'insufficient_permissions',
+      detail: 'Reconnect YouTube from Studio and allow both channel access and video uploads.'
+    }, { status: 403 });
+  }
+
   let channelInfo: YouTubeChannelInfo;
   try {
     const lock = await verifyTargetChannel(
       tokens.accessToken,
       config.autonomy.targetHandle,
-      config.autonomy.targetChannelId
+      config.autonomy.targetChannelId,
+      googleFetch
     );
     if (!lock.ok) {
       return NextResponse.json(
@@ -140,19 +163,10 @@ export async function GET(request: NextRequest) {
     const destination = youtubeReturnPath(request.cookies.get(YOUTUBE_RETURN_COOKIE)?.value);
     const redirectUrl = new URL(destination, config.appUrl);
     redirectUrl.searchParams.set('connected', channel.id);
-    const response = NextResponse.redirect(redirectUrl, { status: 302 });
-    response.headers.set('Cache-Control', 'no-store');
-    const cookieOptions = { path: '/api/youtube/callback', maxAge: 0, secure: config.youtube.redirectUri.startsWith('https:') };
-    response.cookies.set('youtube_oauth_state', '', cookieOptions);
-    response.cookies.set(YOUTUBE_RETURN_COOKIE, '', cookieOptions);
-    return response;
-  } catch (err) {
+    return NextResponse.redirect(redirectUrl, { status: 302 });
+  } catch {
     return NextResponse.json(
-      {
-        ok: false,
-        reason: 'persistence_failed',
-        detail: err instanceof Error ? err.message : 'unknown database error'
-      },
+      { ok: false, reason: 'persistence_failed', detail: 'Studio could not save the connection. Check database availability.' },
       { status: 500 }
     );
   }

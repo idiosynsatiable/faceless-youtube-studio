@@ -28,7 +28,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json /app/tsconfig.json /app/next.config.js ./
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/src ./src
-COPY --from=build /app/scripts/start-studio.sh ./scripts/start-studio.sh
+COPY --from=build /app/scripts/start-studio.sh /app/scripts/check-render-service.mjs ./scripts/
 USER studio
 EXPOSE 3000
 ENTRYPOINT ["/usr/bin/tini", "--"]

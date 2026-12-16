@@ -29,4 +29,9 @@ shutdown() {
 }
 trap shutdown EXIT
 trap 'exit 0' INT TERM
+if [[ "${STUDIO_VERIFY_BOOT:-0}" == "1" ]]; then
+  node scripts/check-render-service.mjs &
+  check=$!
+  trap 'kill -TERM "$check" 2>/dev/null || true; shutdown' EXIT
+fi
 wait -n "$worker" "$web"

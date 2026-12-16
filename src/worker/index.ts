@@ -86,14 +86,19 @@ async function renderRequest(
   }
 
   const uploadRequest = request as UploadJobRequest;
-  if (uploadRequest.authorization === 'owner_autopilot' &&
-      (!runtimeConfig.autonomy.enabled || runtimeConfig.production.outputMode !== 'publish' || uploadRequest.privacyStatus !== runtimeConfig.autonomy.publishMode)) {
+  // Also enforce the active policy on old Redis messages after a restart.
+  // Reviewed private uploads took the separate, hash-bound path above.
+  if (runtimeConfig.production.outputMode !== 'publish' ||
+      (uploadRequest.authorization === 'owner_autopilot' &&
+       (!runtimeConfig.autonomy.enabled || uploadRequest.privacyStatus !== runtimeConfig.autonomy.publishMode))) {
     return {
       jobId: request.id,
       status: 'rejected',
       outputs: [],
       log: ['autopilot policy changed before execution'],
-      errorMessage: 'Autopilot is disabled or the publishing policy has changed.'
+      errorMessage: uploadRequest.authorization === 'owner_autopilot'
+        ? 'Autopilot is disabled or the publishing policy has changed.'
+        : 'Review the finished export before authorizing a private upload.'
     };
   }
 

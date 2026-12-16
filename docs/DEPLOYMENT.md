@@ -73,3 +73,13 @@ After installing project dependencies on Linux with FFmpeg, FFprobe, Flite, liba
 Copy the example to write your own 3–10 scenes. Use distinct 1-based Short starts and allow eight spoken seconds per clip. Each cut is capped at 30 seconds. Optionally put your own center-framed PNG illustrations in a sibling directory named after the script, e.g. `cyclic.shots/shot-01.png`. Missing art uses the local title cards. Keep essential content in the central 28% for vertical crops. Protect the output directory as it includes the supplied notes.
 
 Research-mode episodes now enforce the configured publisher minimum on the scene references that survive drafting. The production notes and upload description omit unused sources. Autopilot displays each scene's claim IDs and domains. This is a consistency check. It cannot establish independent ownership or truth.
+
+## Restoring a private rendering service
+
+Pin the web service to the verified release commit. The container startup script owns migrations. Clear any earlier pre-deploy migration command before starting it. Keep the standalone worker stopped. Attach the media volume and start the existing Redis and Postgres services before starting the app. Do not rotate an established JWT secret without a plan for reconnecting channels.
+
+Use `STUDIO_VERIFY_BOOT=1` to verify the deployed container through its loopback interface. This opt-in check uses a fixed English script and the local speech engine. It waits for a worker heartbeat, verifies anonymous requests are denied, queues one render, downloads it as owner and probes both media streams. It never calls a paid provider or YouTube. Look for `[studio-check] PASS` in the web deploy logs. A green HTTP health check alone does not verify a render. A failed check reports the stage without printing credentials. Investigate that stage before starting scheduled work.
+
+The first run saves the job ID and SHA-256 in `WORKER_OUTPUT_ROOT/.studio-verification-v1.json`. Later boots fetch the same result from Redis and the same media from disk and compare hashes without enqueueing another job. After an intentional database or volume replacement, archive the previous receipt before manually rerunning the check. On an unexpected mismatch, retain the receipt and investigate the missing data first.
+
+Render mode rejects direct legacy publish requests as well as previously queued project uploads. Use the review page for a specific master or Short. Connect YouTube with the exact callback used by this server. Google must grant access to inspect the selected channel and upload videos. A partial grant cannot enable private delivery. Publishing a private video to a wider audience remains a separate action in YouTube Studio.

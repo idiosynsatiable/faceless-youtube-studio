@@ -1,0 +1,90 @@
+// Run inside the Studio container. No external endpoints or provider requests.
+// The volume receipt prevents another render on restart and verifies the exact bytes again.
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, writeFile, rename } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+
+const { STUDIO_ACCESS_PASSWORD: password, WORKER_OUTPUT_ROOT: root, PORT = '3000' } = process.env;
+assert(password && password.length >= 16 && root && /^\d{1,5}$/.test(PORT), 'Missing local Studio settings');
+const origin = 'http://127.0.0.1:' + PORT;
+const authorization = 'Basic ' + Buffer.from('owner:' + password).toString('base64');
+const receipt = path.join(root, '.studio-verification-v1.json');
+async function save(value) {
+  const next = receipt + '.' + randomUUID();
+  await writeFile(next, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+  await rename(next, receipt);
+}
+function local(route, opts = {}, auth = true) {
+  const url = new URL(route, origin);
+  assert(url.origin === origin && url.pathname.startsWith('/api/render/'));
+  return fetch(url, { ...opts, redirect: 'error', signal: AbortSignal.timeout(12000),
+    headers: { ...opts.headers, ...(auth ? { authorization } : {}) } });
+}
+async function waitFor(probe, timeout) {
+  const deadline = Date.now() + timeout;
+  do {
+    const result = await probe();
+    if (result) return result;
+    await sleep(1200);
+  } while (Date.now() < deadline);
+  throw new Error('timeout');
+}
+let stage = 'worker heartbeat';
+try {
+  await waitFor(async () => {
+    const res = await local('/api/render/ready').catch(() => null);
+    return res?.ok && (await res.json()).state === 'ready';
+  }, 90000);
+  stage = 'owner access';
+  assert.equal((await local('/api/render/ready', {}, false)).status, 401);
+  let previous = await readFile(receipt, 'utf8').then(JSON.parse).catch(e => {
+    if (e.code !== 'ENOENT') throw e;
+    return null;
+  });
+  const restored = !!previous?.sha256;
+  if (!previous) {
+    stage = 'enqueue';
+    const job = {
+      userId: 'studio-verification', projectId: randomUUID(), title: 'Faceless Studio sound check',
+      script: 'This is the Faceless Studio sound check. The picture and the voice travel through the same background queue. When the render finishes, the studio checks the downloaded video.',
+      storyboardScenes: 2, shortsCount: 0
+    };
+    const response = await local('/api/render/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job) });
+    assert.equal(response.status, 202);
+    previous = { jobId: (await response.json()).job.id };
+    await save(previous);
+  }
+  stage = 'render result';
+  assert.match(previous.jobId, /^[a-f0-9-]{36}$/);
+  const outputs = await waitFor(async () => {
+    const res = await local('/api/render/jobs/' + previous.jobId);
+    assert.equal(res.status, 200);
+    const state = await res.json();
+    if (['running','queued'].includes(state.status)) return;
+    assert.equal(state.status, 'completed');
+    return state.outcome.outputs;
+  }, 240000);
+  stage = 'download';
+  const url = outputs.find(o => o.profile === 'YouTube long-form 16:9')?.downloadUrl;
+  assert(url?.startsWith('/api/render/files?'));
+  assert.equal((await local(url, {}, false)).status, 401);
+  const response = await local(url);
+  assert.equal(response.status, 200);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (restored) assert.equal(sha256, previous.sha256);
+  stage = 'codecs';
+  const ffprobe = process.env.FFPROBE_BINARY || '/usr/bin/ffprobe';
+  const streams = JSON.parse(execFileSync(ffprobe, ['-v','error','-show_entries','stream=codec_name,width,height','-of','json','pipe:0'], { input: bytes })).streams;
+  assert(streams.some(s => s.codec_name === 'h264' && s.width === 1920 && s.height === 1080));
+  assert(streams.some(s => s.codec_name === 'aac'));
+  await save({ jobId: previous.jobId, sha256 });
+  console.log('[studio-check] PASS 1080p H264/AAC, owner gate, background worker and download. ' +
+    (restored ? 'Redis and persisted media matched.' : 'Volume receipt saved.') + ' sha256=' + sha256);
+} catch {
+  console.error('[studio-check] FAIL at ' + stage);
+  process.exitCode = 1;
+}
