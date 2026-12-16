@@ -71,12 +71,14 @@ const release = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call
 const insertOnce = `
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 if redis.call('EXISTS', KEYS[2], KEYS[3]) > 0 then return 0 end
+if KEYS[4] and redis.call('GET', KEYS[4]) ~= ARGV[4] then return 0 end
 local now = redis.call('TIME')
 if tonumber(now[1])*1000+math.floor(tonumber(now[2])/1000) >= tonumber(ARGV[3]) then return 0 end
 redis.call('SET', KEYS[3], 'used', 'PXAT', ARGV[3])
 redis.call('SET', KEYS[2], ARGV[2])
+if KEYS[4] then redis.call('SET', KEYS[4], 'saved', 'EX', 86400) end
 return 1`;
-type Pair = { marker: string; expires: number };
+type Pair = { marker: string; expires: number; held?: { address: string; blob: string } };
 type Write = (item: RecordData | null, pair?: Pair) => Promise<void>;
 async function exclusive<T>(fn: (client: Client, save: Write) => Promise<T>): Promise<T> {
   if (config.production.firecrawlKey) throw new ConnectionError('environment');
@@ -94,7 +96,8 @@ async function exclusive<T>(fn: (client: Client, save: Write) => Promise<T>): Pr
       if (pair) {
         if (!item || !envelope || Date.now() >= pair.expires ||
             await client.eval(insertOnce, {
-              keys: [LOCK, STORE, pair.marker], arguments: [lease, envelope, String(pair.expires)]
+              keys: [LOCK, STORE, pair.marker, ...(pair.held ? [pair.held.address] : [])],
+              arguments: [lease, envelope, String(pair.expires), ...(pair.held ? [pair.held.blob] : [])]
             }) !== 1) throw new ConnectionError('missing');
         return;
       }
@@ -163,7 +166,11 @@ export async function connectOAuth(grant: OAuthGrant) {
   return connect(grant);
 }
 
-function validateKey(value: string) {
+export async function hasFirecrawlConnection(client: Client) {
+  return !!config.production.firecrawlKey || (await client.exists(STORE)) > 0;
+}
+
+export function validateKey(value: string) {
   const key = value.trim();
   if (!/^fc-[A-Za-z0-9._~-]{8,512}$/.test(key)) throw new ConnectionError('invalid_key');
   return key;
@@ -243,5 +250,35 @@ export async function pairFirecrawl(device: string, supplied?: string): Promise<
     await save({ grant: { kind: 'key', accessToken: key }, balance, pairedBy: hash.toString('hex') }, pair);
     console.info('[studio-check] Firecrawl phone pairing verified and stored');
     return { remainingCredits: balance.remainingCredits, planCredits: balance.planCredits };
+  });
+}
+
+// An approval for a receipt is distinct from the older live-tab challenge.
+// Neither the public receipt ID nor a status cookie can authorize a connection.
+export function approvedReceipt() {
+  const match = /^pending:([a-f0-9]{24}):([0-9]{13})$/.exec(process.env.FIRECRAWL_PAIR_APPROVAL ?? '');
+  if (!match || (process.env.STUDIO_ACCESS_PASSWORD?.length ?? 0) < 16) return null;
+  const expires = Number(match[2]);
+  const now = Date.now();
+  if (expires <= now || expires - now > 30 * 60_000) return null;
+  return { id: match[1], expires, marker: STORE + ':consumed:' + match[1] };
+}
+
+export async function activateReceipt(input: {
+  id: string; expiresAt: number; key: string; address: string; blob: string;
+}) {
+  return exclusive(async (client, save) => {
+    const pair = approvedReceipt();
+    if (!pair || pair.id !== input.id || input.expiresAt <= Date.now() ||
+        await client.get(input.address) !== input.blob) throw new ConnectionError('missing');
+    if (await client.exists(STORE) || await client.exists(pair.marker)) throw new ConnectionError('environment');
+    const key = validateKey(input.key);
+    const balance = await usage(key);
+    const again = approvedReceipt();
+    if (!again || again.id !== pair.id || again.expires !== pair.expires) throw new ConnectionError('missing');
+    await save({ grant: {kind: 'key', accessToken: key}, balance, pairedBy: 'receipt:' + pair.id }, {
+      marker: pair.marker, expires: Math.min(pair.expires, input.expiresAt),
+      held: {address: input.address, blob: input.blob}
+    });
   });
 }

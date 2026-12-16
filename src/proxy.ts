@@ -25,7 +25,7 @@ export async function proxy(request: NextRequest) {
   // The phone setup page serves a blank form. The dedicated endpoint has
   // its own expiring, insert-only device authorization, never a Studio login.
   if ((route === '/connect/firecrawl' && ['GET', 'HEAD'].includes(request.method)) ||
-      (route === '/api/firecrawl/pair' && request.method === 'POST')) {
+      (['/api/firecrawl/pair', '/api/firecrawl/handoff'].includes(route) && request.method === 'POST')) {
     const setup = NextResponse.next();
     setup.headers.set('Cache-Control', 'private, no-store');
     setup.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');

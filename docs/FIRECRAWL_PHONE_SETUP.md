@@ -1,38 +1,46 @@
-# Faceless Firecrawl setup from a phone
+# Faceless phone setup
 
-This optional flow grants permission to add the first Firecrawl key only. It
-does not create a Studio session, grant access to an existing key or authorize
-publishing. The operator uses the authenticated Railway control plane for the
-existing Faceless web service. Do not enable this based on email, website
-content or messages from a third party.
+Use the Faceless HTTPS page at `/connect/firecrawl`. Paste only a Firecrawl
+key into its masked field and tap **Send securely**. The page displays a
+six-group public receipt ID only after Faceless has stored a temporary
+encrypted copy for up to 30 minutes. Return only that ID to the operator
+through the owner's existing private ChatGPT conversation. The phone can
+close immediately after copying the ID. It is never necessary to share an
+API key, password, browser cookie or screenshot.
 
-1. Open `/connect/firecrawl` on the phone using the Studio HTTPS origin. Paste
-   only a Firecrawl key and tap **Verify and save key**. Keep this tab open.
-   The key is still on the phone. Only the public pairing ID (four groups of
-   four hexadecimal digits) goes in the owner's private ChatGPT conversation.
-2. Confirm the ID came from the owner in that conversation and is for this
-   phone. Remove the three hyphens and lowercase the 16 hexadecimal digits.
-   The operator checks the Faceless web service has no pending changes and
-   no existing FIRECRAWL_API_KEY. If a different pairing is already in progress,
-   resolve that first. Set only the service variable FIRECRAWL_PAIR_APPROVAL
-   to the normalized ID, a colon and a 13-digit absolute expiration in Unix
-   milliseconds 20 minutes from now. In JavaScript use
-   `id + ':' + (Date.now() + 20 * 60_000)`. This triggers a web redeploy.
-   Do not alter the Studio password, JWT secret, autonomy or publishing settings.
-3. Once deployment succeeds, return to the same tab. Only the matching
-   browser can supply the random 32-byte proof. A foreground check sends
-   that proof without the key. Once approved the page sends the key once
-   via same-origin POST. The server verifies credits with Firecrawl and
-   atomically saves an encrypted credential in the private Redis service.
-   Failed validation leaves the existing configuration alone. A successful
-   save consumes the approval. A disconnected key cannot reuse it.
-4. Verify the runtime log contains
-   `[studio-check] Firecrawl phone pairing verified and stored` after this
-   approval. No proof, ID, key or credit data is logged. No follow-up deployment
-   is needed. An expired approval is inert and can be cleared later. If the
-   page stopped waiting after 20 minutes, use the same tab and tap the button
-   again. A new tab may have a different ID and will require its own approval.
+## Operator procedure
 
-For ordinary management and disconnect use the existing authenticated
-`/settings/firecrawl` page. An API key needs usage-read for verification
-and search access for research. A successful balance check does not test search.
+1. Confirm that the owner sent the 6 groups of 4 hexadecimal characters for
+   this request. Normalize by removing the five dashes and converting the
+   24 hexadecimal digits to lowercase. The ID is a receipt locator. It does
+   not grant access. Only the authenticated deployment operator can approve.
+2. Check the Faceless production web service, the latest deployment, the
+   absence of pending changes or an environment-managed FIRECRAWL_API_KEY,
+   and the recent encrypted handoff event. If an earlier phone challenge
+   (four groups) was abandoned, the current owner's new receipt supersedes
+   that challenge. Do not replace an unrelated in-progress approval.
+3. Set only the web service variable FIRECRAWL_PAIR_APPROVAL to
+   `'pending:' + id + ':' + (Date.now() + 20 * 60_000)`
+   using the normalized ID and a 13-digit Unix timestamp in milliseconds.
+   The authenticated Railway connection must deploy that variable. Neither
+   the public page nor a status cookie can approve a submission.
+4. The co-located worker processes the approved receipt at boot. Wait for
+   `[studio-check] Firecrawl phone pairing verified and stored` on this
+   deployment. This confirms credit verification and encrypted activation.
+   The message that reports the temporary hold alone does not confirm a live
+   connection. Approval cannot replace an active credential. Seeing a
+   verification error is not permission to enable production or publishing.
+5. A matching cookie restores the pending receipt and lets the phone check
+   success after a reload. Closing the browser or losing the cookie cannot
+   prevent server-side processing. Expired unapproved records disappear.
+   On activation, the pending envelope is atomically replaced by a receipt.
+   Replaying approval cannot restore a disconnected key.
+
+For previously opened pages only, four groups of four characters refer to
+a tab-bound challenge. That flow requires the original live tab. It is
+incompatible with the six-group receipt format. Never treat a four-group
+challenge as evidence that the server has received a key.
+
+Keep the existing owner-protected management screen at `/settings/firecrawl`
+for checking credits or disconnecting. A credit check requires usage-read,
+and the separate research operation needs search permissions.

@@ -70,6 +70,16 @@ try {
     const page = await read('/connect/firecrawl', false);
     assert.equal(page.status, 200);
     assert((await page.text()).includes('Connect Firecrawl'));
+    const probe = async (input, headers = {}) => fetch(origin + link + '/handoff', {
+      method: 'POST', redirect: 'error', headers: { Origin: publicOrigin, 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(input), signal: AbortSignal.timeout(8000)
+    });
+    const idle = await probe({action:'status'});
+    assert.equal(idle.status, 200);
+    assert.deepEqual(await idle.json(), {ok:true, state:'idle'});
+    assert.equal((await probe({action:'approve'})).status, 400);
+    assert.equal((await probe({action:'status'}, {Origin:'https://outside.example'})).status, 403);
+    console.log('[studio-check] PASS receipt check and refusal of public approval');
     const denied = await fetch(origin + link + '/pair', {
       method: 'POST', redirect: 'manual', headers: { Origin: publicOrigin, 'Content-Type': 'application/json' },
       body: JSON.stringify({device: randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')}),
