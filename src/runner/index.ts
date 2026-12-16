@@ -3,6 +3,7 @@ import { config } from '@/lib/config';
 import { fileURLToPath } from 'node:url';
 import { runAutonomyLoop } from '@/autonomy/index';
 import { approvePendingFirecrawl } from '@/lib/firecrawl-handoff';
+import { checkResearchOnce } from '@/lib/research-check';
 import { runWorkerLoop } from '@/worker/index';
 
 function log(message: string): void {
@@ -26,6 +27,7 @@ export async function runMediaRunner(): Promise<void> {
   // A single pending request can be approved while its phone is offline.
   // Verification is independent of scheduled production and never publishes.
   void approvePendingFirecrawl().catch(() => log('Firecrawl receipt processing unavailable'));
+  void checkResearchOnce().catch(() => log('Search check unavailable'));
   const autonomy = config.autonomy.enabled ? runAutonomyLoop() : Promise.resolve();
 
   await Promise.all([worker, autonomy]);
