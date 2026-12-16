@@ -61,7 +61,7 @@ it.skipIf(process.env.GITHUB_ACTIONS !== 'true')('verifies, inserts once in real
   expect(JSON.stringify(replies)).not.toContain(device);
   expect(await firecrawlCredential()).toBe(key);
   expect(await (await submit({device})).json()).toEqual({ok:true,saved:true});
-  const issued = process.env.FIRECRAWL_PAIR_APPROVAL;
+  const issued = process.env.FIRECRAWL_PAIR_APPROVAL ?? '';
   approve(1200_000);
   expect((await submit({ device, key: key + 'new' })).status).toBe(409);
   expect(await firecrawlCredential()).toBe(key);
