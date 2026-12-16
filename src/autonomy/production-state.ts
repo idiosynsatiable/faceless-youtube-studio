@@ -4,6 +4,7 @@ import type { SearchHit } from '@/lib/firecrawl-research';
 import type { ResearchTopic } from './research-backlog';
 import type { JobOutcome, ProductionQuality } from '@/worker/types';
 
+export const DISCOVERY_INDEX = 'faceless:production:discovery-index:v1';
 export const RESEARCH_QUEUE = 'faceless:production:research';
 export const RECORDS = 'faceless:production:episodes';
 export const LATEST = 'faceless:production:latest';
@@ -37,6 +38,7 @@ export type EpisodeRecord = {
 };
 type Outcome = { profile: string; absolutePath: string; width: number; height: number; durationSeconds: number };
 export type ProductionActivity = {
+  discoveryIndex?: number;
   latest: LatestCycle | null;
   research: Array<{
     topic: string;
@@ -63,9 +65,10 @@ export async function readProductionActivity(url: string): Promise<ProductionAct
   const client = productionRedis(url);
   await client.connect();
   try {
-    const [last, rows, savedResearch] = await Promise.all([
-      client.get(LATEST), client.lRange(RECORDS, 0, 14), client.get(RESEARCH_QUEUE)
+    const [last, rows, savedResearch, cursor] = await Promise.all([
+      client.get(LATEST), client.lRange(RECORDS, 0, 14), client.get(RESEARCH_QUEUE), client.get(DISCOVERY_INDEX)
     ]);
+    const discoveryIndex = Number(cursor ?? 0);
     const records = rows.map((record) => JSON.parse(record) as EpisodeRecord);
     const latest = last ? JSON.parse(last) as LatestCycle : null;
     const queued = savedResearch ? JSON.parse(savedResearch) as ResearchTopic[] : [];
@@ -73,11 +76,11 @@ export async function readProductionActivity(url: string): Promise<ProductionAct
       topic: candidate.topic, angle: candidate.angle, lane: candidate.lane, issue, attempts, progress, nextCheckAt, lastCheckedAt,
       sources: pages.map(({ url, title }) => ({ url, title }))
     }));
-    if (!records.length) return { latest, research, episodes: [] };
+    if (!records.length) return { latest, research, discoveryIndex, episodes: [] };
     const ids = records.map((record) => record.jobId);
     const [statuses, results] = await Promise.all([client.hmGet(STATUS, ids), client.hmGet(RESULTS, ids)]);
     return {
-      latest, research,
+      latest, research, discoveryIndex,
       episodes: records.map((record, index) => {
         const result = results[index] ? JSON.parse(results[index]!) as JobOutcome : null;
         const status = statuses[index] ? JSON.parse(statuses[index]!).status : 'unavailable';

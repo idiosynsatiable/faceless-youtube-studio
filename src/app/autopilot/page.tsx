@@ -2,7 +2,9 @@ import AppShell from '@/components/AppShell';
 import YouTubeConnectionPanel from '@/components/YouTubeConnectionPanel';
 import LocalTime from '@/components/LocalTime';
 import { readProductionActivity } from '@/autonomy/production-state';
-import { DEFAULT_INTERESTS, LANES } from '@/autonomy/editorial';
+import TopicBrowser from '@/components/TopicBrowser';
+import { focusFor, TOPICS } from '@/autonomy/topic-guide';
+import { LANES } from '@/autonomy/editorial';
 import { firecrawlStatus } from '@/lib/firecrawl-connection';
 import { loadConfig } from '@/lib/config';
 import { outputDownloadUrl } from '@/lib/render-downloads';
@@ -58,10 +60,13 @@ export default async function AutopilotPage() {
         <section className="card space-y-3" aria-label="Editorial coverage">
           <h2 className="text-lg font-semibold">Editorial coverage</h2>
           <ul className="flex flex-wrap gap-2">{Object.values(LANES).map(({ label }) => <li className="tag" key={label}>{label}</li>)}</ul>
-          <p className="text-sm text-ink-300">{config.production.interests || DEFAULT_INTERESTS.join(' · ')}</p>
+          <p className="text-sm text-ink-300">Each research pass explores one of {TOPICS.length} starting points and a separate open-ended question. Gold and geology get one dedicated search every ten passes.</p>
+          {config.production.interests && <p className="text-xs text-ink-300">{config.production.interests}</p>}
+          <a className="inline-flex text-sm font-semibold text-signal-400" href="#research-topics">Explore topics or search any era →</a>
           <p className="text-xs text-ink-300">{config.production.youtubeDataKey ? 'Official YouTube popularity signals enabled.' : 'Discovery uses public web and news coverage.'}</p>
         </section>
       </div>
+      <TopicBrowser nextId={focusFor(activity?.discoveryIndex ?? 0).id} />
       <YouTubeConnectionPanel destination="autopilot" />
       <section className="grid gap-3" aria-labelledby="research-queue">
         <h2 className="text-xl font-semibold" id="research-queue">Research queue</h2>

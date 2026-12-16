@@ -1,4 +1,4 @@
-// Run inside the Studio container. No external endpoints or provider requests.
+// Runs inside the Studio container. The optional archive search requires an explicit short-lived deadline.
 // The volume receipt prevents another render on restart and verifies the exact bytes again.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -66,6 +66,35 @@ try {
     assert.equal(target.origin, 'https://www.firecrawl.dev');
     assert.equal(target.searchParams.get('redirect_uri'), publicOrigin + link + '/callback');
     assert.equal(target.searchParams.get('code_challenge_method'), 'S256');
+    stage = 'research topics';
+    const manual = '/api/research/topic';
+    assert.equal((await read('/autopilot', false)).status, 401);
+    const panel = await read('/autopilot', true);
+    assert.equal(panel.status, 200);
+    const panelHtml = await panel.text();
+    assert(panelHtml.includes('Research topics') && panelHtml.includes('Gold mining in Alabama') &&
+      panelHtml.includes('Custom search') && panelHtml.includes('All time'));
+    const topicSearch = (withOwner) => fetch(origin + manual, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(58000),
+      headers: { ...(withOwner ? {authorization} : {}), Origin: publicOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'gold-alabama' })
+    });
+    assert.equal((await topicSearch(false)).status, 401);
+    console.log('[studio-check] PASS custom research, all-time topic browser and owner access');
+    // Explicit operator check only. Normal boots do not use provider credits.
+    // The per-topic lease and shared cache also cover simultaneous replica starts.
+    const expires = Number(process.env.STUDIO_ARCHIVE_CHECK_UNTIL || 0);
+    if (expires > Date.now() && expires - Date.now() <= 1200000 && state.connection.remainingCredits >= 20) {
+      try {
+        const result = await (await topicSearch(true)).json();
+        if (result.ok && result.hits.length > 0) {
+          const again = await (await topicSearch(true)).json();
+          const archive = result.hits.some(h => new URL(h.url).hostname === 'pubs.usgs.gov');
+          const cached = again.cached === true && JSON.stringify(again.hits) === JSON.stringify(result.hits);
+          console.log('[studio-check] Alabama archive hits=' + result.hits.length + ' USGS=' + archive + ' cached=' + cached);
+        } else console.log('[studio-check] Archive check returned no usable results');
+      } catch { console.log('[studio-check] Archive search unavailable'); }
+    }
     stage = 'YouTube import access';
     assert.equal((await read('/uploads', false)).status, 401);
     const guard = await fetch(origin + '/api/youtube/client', {

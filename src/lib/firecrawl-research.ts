@@ -46,8 +46,14 @@ export function researchPublisher(publisher: string): boolean {
   return !socialHosts.includes(publisher);
 }
 
+export type SearchWindow = 'all' | 'year' | 'month' | 'week';
+const when = {year: 'qdr:y', month: 'qdr:m', week: 'qdr:w'} as const;
+
 export function createFirecrawlResearch(apiKey: string, fetcher: typeof fetch = fetch) {
-  return async (query: string, options: { region: string; evidence?: boolean }): Promise<SearchHit[]> => {
+  return async (query: string, options: { region: string; evidence?: boolean; window?: SearchWindow }): Promise<SearchHit[]> => {
+    // Apply only explicitly chosen date filters. Archived evidence stays eligible.
+    const period = options.window ?? 'all';
+    const count = options.evidence ? 8 : options.window ? 10 : 4;
     const request = await fetcher(endpoint, {
       method: 'POST',
       redirect: 'error',
@@ -56,12 +62,12 @@ export function createFirecrawlResearch(apiKey: string, fetcher: typeof fetch = 
       body: JSON.stringify({
         query,
         sources: ['web', 'news'],
-        limit: options.evidence ? 8 : 4,
+        limit: count,
         country: options.region,
         timeout: 40_000,
         ...(options.evidence
           ? { scrapeOptions: { formats: ['markdown'], onlyMainContent: true, timeout: 25_000 } }
-          : { tbs: 'qdr:w' })
+          : period === 'all' ? {} : { tbs: when[period] })
       })
     });
     if (!request.ok) throw new Error(`Firecrawl search returned HTTP ${request.status}`);
@@ -85,6 +91,6 @@ export function createFirecrawlResearch(apiKey: string, fetcher: typeof fetch = 
         date: item.date?.slice(0, 65)
       });
     }
-    return [...hits.values()].slice(0, options.evidence ? 8 : 6);
+    return [...hits.values()].slice(0, options.evidence ? 8 : options.window ? 10 : 6);
   };
 }

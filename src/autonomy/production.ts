@@ -12,10 +12,11 @@ import { runCompliance } from '@/lib/compliance-engine';
 import type { RenderJobRequest } from '@/lib/queue-producer';
 import { AUTONOMOUS_WORKSPACE_ID, renderQueueInput } from '@/lib/render-input';
 import {
-  LANES, DEFAULT_INTERESTS, EMPTY_EVIDENCE, corroborate, draftEpisode, proposeCandidates, rankCandidates,
+  LANES, EMPTY_EVIDENCE, corroborate, draftEpisode, proposeCandidates, rankCandidates,
   type Candidate, type DemandVideo, type EditorialModel, type Episode, type Lane, type Signal, type VerifiedResearch
 } from './editorial';
-import { productionRedis, type EpisodeRecord, type LatestCycle, RECORDS, LATEST, LOCK, ATTEMPTS, QUEUE, STATUS, RESEARCH_QUEUE } from './production-state';
+import { discoveryPlan } from './topic-guide';
+import { DISCOVERY_INDEX, productionRedis, type EpisodeRecord, type LatestCycle, RECORDS, LATEST, LOCK, ATTEMPTS, QUEUE, STATUS, RESEARCH_QUEUE } from './production-state';
 import { activeResearch, recordResearch, researchKey, researchQuery, researchTargets, saveResearchTopic, type ResearchTopic } from './research-backlog';
 import { mergeResearchSources } from './research-sources';
 
@@ -121,7 +122,6 @@ export async function runProductionTick(input?: ProductionDependencies): Promise
     ? (await fetchMostPopularVideos('', region, 25, fetch, youtubeDataKey))
         .map(({ id, title, viewCount, publishedAt }) => ({ id, title, viewCount, publishedAt }))
     : []);
-  const interests = options.production.interests || DEFAULT_INTERESTS.join(', ');
   const cadence = options.autonomy.minHoursBetweenUploads * HOUR;
   const inputRoot = dependencies.inputRoot ??
     (process.env.WORKER_INPUT_ALLOWLIST ?? '/var/lib/faceless-studio/inputs').split(',')[0].trim();
@@ -169,9 +169,18 @@ export async function runProductionTick(input?: ProductionDependencies): Promise
     if (recentAttempts[0] !== undefined && current - recentAttempts[0] < cadence) {
       return save('skipped', 'The minimum gap between production attempts is active.');
     }
+    // Rotate only on actual discovery attempts. The lease guards parallel workers.
+    const index = await client.incr(DISCOVERY_INDEX) - 1;
+    const { focus, profile: interests, outside } = discoveryPlan(index, options.production.interests);
     const searches = Object.keys(LANES) as Lane[];
+    const queries: Record<Lane,string> = {
+      interests: focus.query,
+      news: index % 2 === 0 ? outside : LANES.news.query(),
+      social: index % 2 === 0 ? LANES.social.query() : outside,
+      family: LANES.family.query()
+    };
     const [sources, videos] = await Promise.all([
-      Promise.allSettled(searches.map((lane) => search(LANES[lane].query(interests), { region }))),
+      Promise.allSettled(searches.map((lane) => search(queries[lane], { region }))),
       demand().catch(() => [])
     ]);
     const signals: Signal[] = sources.flatMap((result, index) => result.status === 'fulfilled'
