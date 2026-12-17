@@ -14,7 +14,7 @@ export async function register(): Promise<void> {
     if (result.ok) {
       console.log(`[instrumentation] redis queue producer ${result.reason}: ${result.message ?? ''}`);
     } else {
-      console.warn(`[instrumentation] redis queue producer NOT wired (${result.reason}): ${result.message ?? ''}`);
+      console.warn(`[instrumentation] redis queue unavailable (${result.reason}): ${result.message ?? ''}`);
     }
   } catch (err) {
     console.error('[instrumentation] redis bootstrap failed:', err);

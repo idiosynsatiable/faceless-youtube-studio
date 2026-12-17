@@ -1,8 +1,10 @@
 // Queue adapters used by the FFmpeg worker.
 
 import { createClient } from 'redis';
-import type { PipelineJobRequest } from '@/lib/queue-producer';
+import { workerHeartbeatKey, type PipelineJobRequest } from '@/lib/queue-producer';
 import type { JobOutcome } from './types';
+import { renderQueueInput } from '@/lib/render-input';
+import { privateUploadJob } from '@/lib/autopilot-upload-input';
 
 export interface QueueAdapter {
   pop(timeoutMs?: number): Promise<PipelineJobRequest | null>;
@@ -128,21 +130,15 @@ return 1
 function isPipelineJobRequest(value: unknown): value is PipelineJobRequest {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
-  if (typeof v.id !== 'string' || typeof v.enqueuedAt !== 'string') return false;
+  if (typeof v.id !== 'string' || !/^[A-Za-z0-9-]{1,120}$/.test(v.id) || typeof v.enqueuedAt !== 'string') return false;
   if (v.kind === 'render') {
-    return (
-      typeof v.userId === 'string' &&
-      typeof v.projectId === 'string' &&
-      typeof v.title === 'string' &&
-      typeof v.durationMinutes === 'number' &&
-      typeof v.shortsCount === 'number' &&
-      typeof v.storyboardScenes === 'number' &&
-      typeof v.style === 'string'
-    );
+    return renderQueueInput.safeParse(v).success;
   }
+  if (v.kind === 'autopilot-private-upload') return privateUploadJob.safeParse(v).success;
+  if (v.kind !== 'upload' && v.kind !== undefined) return false;
   return (
     typeof v.videoProjectId === 'string' &&
-    v.authorization === 'user_confirmed' &&
+    (v.authorization === 'user_confirmed' || v.authorization === 'owner_autopilot') &&
     (v.privacyStatus === 'private' || v.privacyStatus === 'unlisted' || v.privacyStatus === 'public')
   );
 }
@@ -161,6 +157,19 @@ export function createRedisQueueAdapter(
   let connected = false;
   let closed = false;
   let lastReapAt = 0;
+  let presence: ReturnType<typeof setInterval> | undefined;
+  let writingPresence = false;
+  async function announceWorker() {
+    if (closed || !client.isReady || writingPresence) return;
+    writingPresence = true;
+    try {
+      await client.set(workerHeartbeatKey(queueKey), '1', { EX: 45 });
+    } catch {
+      console.warn('[worker-redis] heartbeat unavailable');
+    } finally {
+      writingPresence = false;
+    }
+  }
   const heartbeatTimers = new Map<string, ReturnType<typeof setInterval>>();
 
   client.on('error', (err: Error) => {
@@ -232,6 +241,12 @@ export function createRedisQueueAdapter(
   return {
     async pop(timeoutMs = 5000) {
       await ensureConnected();
+      if (!presence) {
+        // Also announce while a long render is running. Redis expires this on crashes.
+        presence = setInterval(() => void announceWorker(), 15000);
+        presence.unref?.();
+        await announceWorker();
+      }
       await reapStaleClaims();
       const deadline = Date.now() + Math.max(0, timeoutMs);
       do {
@@ -345,6 +360,7 @@ export function createRedisQueueAdapter(
 
     async close() {
       closed = true;
+      clearInterval(presence);
       for (const jobId of heartbeatTimers.keys()) stopHeartbeat(jobId);
       if (client.isOpen) await client.quit();
       connected = false;

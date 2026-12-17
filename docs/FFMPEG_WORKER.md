@@ -72,6 +72,8 @@ docker run --rm \
   faceless-youtube-studio-worker
 ```
 
+Keep uploaded inputs read-only. The worker creates a unique subdirectory of `WORKER_OUTPUT_ROOT/_work` for each script attempt. Only media generated for that attempt is accepted from the subdirectory. Generated files are removed after success or failure. The output mount needs free space for temporary files and final exports.
+
 The worker reads `WORKER_OUTPUT_ROOT`, `WORKER_INPUT_ALLOWLIST` (comma-separated absolute prefixes), `FFMPEG_BINARY`, `WORKER_CONCURRENCY`, and `WORKER_JOB_TIMEOUT_MS` from env. All of those have sensible defaults baked into the Dockerfile.
 
 ## QueueProducer contract (API → queue)

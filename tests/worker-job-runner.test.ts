@@ -54,6 +54,19 @@ describe('worker job runner', () => {
     expect(spawnFn).not.toHaveBeenCalled();
   });
 
+  it('keeps generated assets inside the current render scratch directory', async () => {
+    const scratch = '/srv/exports/_work/script-Z456ab';
+    const spawn = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }));
+    const run = (directory: string, license = 'studio-generated') => runAssemblyJob(buildJob({
+      inputs: [{ path: directory + '/card.png', role: 'thumbnail_still', license }]
+    }), { config, generatedDir: scratch, spawn, fsImpl: noopFs() });
+    expect((await run(scratch, 'operator-attested')).status).toBe('rejected');
+    expect((await run('/srv/exports/_work/script-Z456ac')).status).toBe('rejected');
+    expect((await run('/srv/inputs')).status).toBe('rejected');
+    expect(spawn).not.toHaveBeenCalled();
+    expect((await run(scratch)).status).toBe('completed');
+  });
+
   it('runs every planned stage and reports the actual export set', async () => {
     const job = buildJob();
     const spawnFn: SpawnFn = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }));
@@ -63,8 +76,8 @@ describe('worker job runner', () => {
 
     const baseExportCount = plan.exportProfiles.filter((profile) => profile.aspect !== '9:16').length;
     const exportCount = baseExportCount + plan.shortClips.length;
-    // Timeline renderer: one normalization per scene, then concat, audio mux, captions, then exports.
-    const expectedSpawnCount = plan.timeline.length + 1 + 1 + 1 + exportCount;
+    // Timeline renderer: one normalization per scene, then concat, audio mux, and exports.
+    const expectedSpawnCount = plan.timeline.length + 1 + 1 + exportCount;
     expect(spawnFn).toHaveBeenCalledTimes(expectedSpawnCount);
     expect(outcome.outputs.length).toBe(exportCount);
     expect(outcome.outputs.filter((output) => output.profile.startsWith('YouTube Short '))).toHaveLength(plan.shortClips.length);

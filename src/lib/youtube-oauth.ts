@@ -16,11 +16,11 @@ export function oauthState(): OAuthState {
   };
 }
 
-export function buildAuthorizeUrl(state: string, scopes: string[] = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly']): string | null {
-  if (!config.youtube.enabled) return null;
+export function buildAuthorizeUrl(state: string, scopes: string[] = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly'], client = config.youtube): string | null {
+  if (!client.enabled) return null;
   const params = new URLSearchParams({
-    client_id: config.youtube.clientId,
-    redirect_uri: config.youtube.redirectUri,
+    client_id: client.clientId,
+    redirect_uri: client.redirectUri,
     response_type: 'code',
     scope: scopes.join(' '),
     access_type: 'offline',
@@ -40,5 +40,5 @@ export interface DisabledModeResponse {
 export const disabledOAuthResponse: DisabledModeResponse = {
   ok: false,
   reason: 'integration_disabled',
-  detail: 'YouTube OAuth is disabled because YOUTUBE_CLIENT_ID or YOUTUBE_CLIENT_SECRET is not set.'
+  detail: 'Import the Google Web client on the Uploads page first.'
 };

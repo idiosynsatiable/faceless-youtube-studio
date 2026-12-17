@@ -1,10 +1,14 @@
 // Worker entry point: Redis job -> hydrate -> FFmpeg render -> optional YouTube upload.
 
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { config as runtimeConfig } from '@/lib/config';
 import { getPrisma } from '@/lib/db';
 import { decryptSecret } from '@/lib/crypto-vault';
+import { privateUploadJob } from '@/lib/autopilot-upload-input';
+import { verifyTargetChannel } from '@/lib/youtube-client';
+import { hasYouTubePermissions, YOUTUBE_OPERATOR_EMAIL } from '@/lib/youtube-connection';
 import {
   isRenderJobRequest,
   type PipelineJobRequest,
@@ -15,6 +19,7 @@ import { hydrateUploadRequest } from './job-hydrator';
 import { hydrateRenderRequest } from './render-hydrator';
 import { planAutonomousShortUploads } from './shorts-publisher';
 import { uploadVideoToYouTube } from './youtube-uploader';
+import { deliverPrivateVideo } from './autopilot-delivery';
 import { createRedisQueueAdapter, unsupportedRedisAdapter, type QueueAdapter } from './queue';
 import type { JobOutcome, WorkerConfig } from './types';
 
@@ -62,6 +67,7 @@ async function renderRequest(
   config: WorkerConfig,
   log: (message: string) => void
 ): Promise<JobOutcome> {
+  if (request.kind === 'autopilot-private-upload') return deliverPrivateVideo(request, config);
   if (isRenderJobRequest(request)) {
     const hydration = await hydrateRenderRequest(request, { config });
     if (!hydration.ok) {
@@ -75,9 +81,37 @@ async function renderRequest(
       };
     }
     log(`render-only job hydrated with ${hydration.job.inputs.length} asset(s)`);
-    return runAssemblyJob(hydration.job, { config });
+    try {
+      return await runAssemblyJob(hydration.job, { config, generatedDir: hydration.generatedDir });
+    } finally {
+      if (hydration.generatedDir) await fs.rm(hydration.generatedDir, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
+  const uploadRequest = request as UploadJobRequest;
+  // Also enforce the active policy on old Redis messages after a restart.
+  // Reviewed private uploads took the separate, hash-bound path above.
+  if (runtimeConfig.production.outputMode !== 'publish' ||
+      (uploadRequest.authorization === 'owner_autopilot' &&
+       (!runtimeConfig.autonomy.enabled || uploadRequest.privacyStatus !== runtimeConfig.autonomy.publishMode))) {
+    return {
+      jobId: request.id,
+      status: 'rejected',
+      outputs: [],
+      log: ['autopilot policy changed before execution'],
+      errorMessage: uploadRequest.authorization === 'owner_autopilot'
+        ? 'Autopilot is disabled or the publishing policy has changed.'
+        : 'Review the finished export before authorizing a private upload.'
+    };
+  }
+
+  const target = privateUploadJob.shape.channelId.safeParse(runtimeConfig.autonomy.targetChannelId);
+  if (!target.success) {
+    return {
+      jobId: request.id, status: 'rejected', outputs: [], log: ['YouTube channel ID is missing or invalid.'],
+      errorMessage: 'Set a valid YOUTUBE_TARGET_CHANNEL_ID before publishing.'
+    };
+  }
   const prisma = getPrisma();
   if (!prisma) {
     return {
@@ -90,7 +124,6 @@ async function renderRequest(
     };
   }
 
-  const uploadRequest = request as UploadJobRequest;
   const hydration = await hydrateUploadRequest(uploadRequest, { prisma, config });
   if (!hydration.ok) {
     return {
@@ -111,14 +144,26 @@ async function renderRequest(
 
   const project = await prisma.videoProject.findUnique({ where: { id: uploadRequest.videoProjectId } });
   const channel = project?.channelId
-    ? await prisma.channel.findUnique({ where: { id: project.channelId } })
+    ? await prisma.channel.findUnique({
+        where: { id: project.channelId, userId: project.userId, user: { email: YOUTUBE_OPERATOR_EMAIL } }
+      })
     : null;
-  if (!channel || !channel.oauthConnected || !channel.oauthRefreshTokenCipher) {
+  if (!channel || !channel.oauthConnected || !channel.oauthRefreshTokenCipher ||
+      channel.youtubeChannelId !== target.data || !hasYouTubePermissions(channel.oauthScope)) {
     return {
       ...assemblyOutcome,
-      log: [...assemblyOutcome.log, 'youtube upload skipped: channel not connected']
+      status: 'rejected',
+      errorMessage: 'Reconnect the configured YouTube channel before uploading this project.',
+      log: [...assemblyOutcome.log, 'YouTube project channel or grant does not match the Studio target.']
     };
   }
+
+  // Each transfer gets a new access token. Check that exact token against both
+  // the channel ID and handle before starting any resumable upload session.
+  const verifyChannel = async (accessToken: string) => (await verifyTargetChannel(
+    accessToken, runtimeConfig.autonomy.targetHandle, target.data, (url, init) =>
+      fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(20_000) })
+  )).ok;
 
   let refreshToken: string;
   try {
@@ -154,6 +199,7 @@ async function renderRequest(
     const upload = await uploadVideoToYouTube({
       filePath: master.absolutePath,
       refreshToken,
+      verifyChannel,
       title,
       description,
       tags,
@@ -238,6 +284,7 @@ async function renderRequest(
       const shortUpload = await uploadVideoToYouTube({
         filePath: short.filePath,
         refreshToken,
+        verifyChannel,
         title: short.title,
         description: short.description,
         tags: short.tags,
@@ -249,6 +296,12 @@ async function renderRequest(
 
       if (!shortUpload.ok) {
         uploadLog.push(`short ${short.index + 1} upload failed without retrying master: ${shortUpload.reason} ${shortUpload.detail}`);
+        if (shortUpload.reason === 'target_channel_unverified') {
+          return {
+            ...assemblyOutcome, status: 'rejected', log: [...assemblyOutcome.log, ...uploadLog],
+            errorMessage: 'YouTube channel verification failed. Remaining Shorts were not sent.'
+          };
+        }
         try {
           await prisma.shortsProject.create({
             data: {
@@ -340,13 +393,14 @@ export async function runWorkerLoop(options: WorkerLoopOptions = {}): Promise<vo
         await adapter.ack(outcome);
         log(`request ${request.id} completed with ${outcome.outputs.length} output(s)`);
       } else if (outcome.status === 'rejected') {
-        await adapter.nack(request.id, outcome.errorMessage ?? 'rejected', false);
+        await adapter.ack(outcome);
       } else {
-        await adapter.nack(request.id, outcome.errorMessage ?? 'failed', true);
+        if (request.kind === 'render' || request.kind === 'autopilot-private-upload') await adapter.ack(outcome);
+        else await adapter.nack(request.id, outcome.errorMessage ?? 'failed', false);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await adapter.nack(request.id, message, true);
+      await adapter.nack(request.id, message, request.kind === 'render');
       log(`request ${request.id} threw: ${message}`);
     }
   }

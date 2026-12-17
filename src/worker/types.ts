@@ -6,7 +6,7 @@ export interface AssetInput {
   /** Path the worker reads from. Must resolve inside the inputs allowlist. */
   path: string;
   /** Logical role within the timeline. */
-  role: 'narration' | 'broll' | 'music' | 'sfx' | 'caption_track' | 'thumbnail_still';
+  role: 'narration' | 'broll' | 'music' | 'sfx' | 'caption_track' | 'thumbnail_still' | 'cover';
   /** Documented license for this asset, copied from the storyboard. */
   license: string;
 }
@@ -27,20 +27,38 @@ export interface AssemblyJob {
   enqueuedAt: string;
   /** Optional subtitle text the worker burns in via subtitles filter. */
   subtitlesText?: string;
+  productionNotes?: string;
+  qualityNarration?: string;
 }
 
 export type JobOutcomeStatus = 'completed' | 'failed' | 'rejected';
+
+export interface ExportQualityCheck {
+  profile: string;
+  bytes?: number;
+  durationSeconds?: number;
+  sha256?: string;
+  issues: string[];
+}
+
+export interface ProductionQuality {
+  passed: boolean;
+  checkedAt: string;
+  checks: ExportQualityCheck[];
+}
 
 export interface JobOutcome {
   jobId: string;
   status: JobOutcomeStatus;
   outputs: { profile: string; absolutePath: string; width: number; height: number; durationSeconds: number }[];
   log: string[];
+  quality?: ProductionQuality;
   errorMessage?: string;
   errorCategory?:
     | 'invalid_input_path'
     | 'unsafe_argument'
     | 'ffmpeg_failed'
+    | 'quality_failed'
     | 'output_path_not_writable'
     | 'unknown';
 }

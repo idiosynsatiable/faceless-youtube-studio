@@ -1,55 +1,89 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
+import { youtubeClient } from '@/lib/youtube-client-store';
 import { config } from '@/lib/config';
 import { getPrisma } from '@/lib/db';
 import {
   exchangeAuthorizationCode,
-  getMyChannel,
   verifyTargetChannel,
-  YouTubeClientError
+  YouTubeClientError,
+  type FetchLike,
+  type YouTubeChannelInfo
 } from '@/lib/youtube-client';
 import { encryptSecret, CryptoVaultError } from '@/lib/crypto-vault';
+import {
+  YOUTUBE_OPERATOR_EMAIL, YOUTUBE_RETURN_COOKIE, hasYouTubePermissions, youtubeConnectionSetup, youtubeReturnPath
+} from '@/lib/youtube-connection';
 
 export const runtime = 'nodejs';
 
-const OPERATOR_EMAIL = process.env.OPERATOR_EMAIL ?? 'operator@faceless-studio.local';
+const googleFetch: FetchLike = (url, init) => fetch(url, {
+  ...init, redirect: 'error', signal: AbortSignal.timeout(20_000)
+});
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const code = searchParams.get('code');
   const state = searchParams.get('state');
-  const error = searchParams.get('error');
-  if (!config.youtube.enabled) {
-    return NextResponse.json(
-      { ok: false, reason: 'integration_disabled', detail: 'YouTube OAuth is not configured.' },
-      { status: 503 }
-    );
+  const validState = !!state && /^[0-9a-f]{32}$/.test(state) &&
+    request.cookies.get('youtube_oauth_state')?.value === state;
+  const response = validState
+    ? await finishConnection(request, searchParams)
+    : NextResponse.json({ ok: false, reason: 'invalid_state' }, { status: 403 });
+  // Consume this browser's state on either outcome, but don't let a forged
+  // callback clear the cookie for an unrelated sign-in still in progress.
+  if (validState) {
+    const options = {
+      path: '/api/youtube/callback', maxAge: 0, secure: config.youtube.redirectUri.startsWith('https:'),
+      httpOnly: true, sameSite: 'lax' as const
+    };
+    response.cookies.set('youtube_oauth_state', '', options);
+    response.cookies.set(YOUTUBE_RETURN_COOKIE, '', options);
   }
-  if (error) {
-    return NextResponse.json({ ok: false, reason: 'oauth_error', detail: error }, { status: 400 });
+  response.headers.set('Cache-Control', 'no-store');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  return response;
+}
+
+async function finishConnection(request: NextRequest, searchParams: URLSearchParams) {
+  const code = searchParams.get('code');
+  if (searchParams.has('error')) {
+    return NextResponse.json({
+      ok: false, reason: 'oauth_error', detail: 'Google authorization was cancelled or denied. Reconnect from Studio.'
+    }, { status: 400 });
   }
-  if (!code || !state) {
-    return NextResponse.json({ ok: false, reason: 'missing_parameters' }, { status: 400 });
+  if (!code) return NextResponse.json({ ok: false, reason: 'missing_parameters' }, { status: 400 });
+
+  const youtube = await youtubeClient(config).catch(() => null);
+  if (!youtube) return NextResponse.json({ ok: false, reason: 'storage_unavailable' }, { status: 503 });
+  const missing = youtubeConnectionSetup({ ...config, youtube });
+  if (missing.length) {
+    return NextResponse.json({ ok: false, reason: 'connection_setup_required', missing }, { status: 503 });
   }
 
   let tokens;
   try {
-    tokens = await exchangeAuthorizationCode(code);
+    tokens = await exchangeAuthorizationCode(code, googleFetch, youtube);
   } catch (err) {
     const message = err instanceof YouTubeClientError ? err.message : 'token exchange failed';
-    const body = err instanceof YouTubeClientError ? err.body : undefined;
     return NextResponse.json(
-      { ok: false, reason: 'token_exchange_failed', detail: message, providerBody: body },
+      { ok: false, reason: 'token_exchange_failed', detail: message },
       { status: 502 }
     );
   }
 
-  let channelInfo;
+  if (!hasYouTubePermissions(tokens.scope)) {
+    return NextResponse.json({
+      ok: false, reason: 'insufficient_permissions',
+      detail: 'Reconnect YouTube from Studio and allow both channel access and video uploads.'
+    }, { status: 403 });
+  }
+
+  let channelInfo: YouTubeChannelInfo;
   try {
-    channelInfo = await getMyChannel(tokens.accessToken);
     const lock = await verifyTargetChannel(
       tokens.accessToken,
       config.autonomy.targetHandle,
-      config.autonomy.targetChannelId
+      config.autonomy.targetChannelId,
+      googleFetch
     );
     if (!lock.ok) {
       return NextResponse.json(
@@ -63,6 +97,7 @@ export async function GET(request: Request) {
         { status: 403 }
       );
     }
+    channelInfo = lock.mine;
   } catch (err) {
     const message = err instanceof YouTubeClientError ? err.message : 'channel lookup failed';
     return NextResponse.json(
@@ -96,10 +131,10 @@ export async function GET(request: Request) {
 
   try {
     const user = await prisma.user.upsert({
-      where: { email: OPERATOR_EMAIL },
+      where: { email: YOUTUBE_OPERATOR_EMAIL },
       update: {},
       create: {
-        email: OPERATOR_EMAIL,
+        email: YOUTUBE_OPERATOR_EMAIL,
         passwordHash: 'oauth-only-operator',
         subscriptionTier: 'studio'
       }
@@ -128,15 +163,13 @@ export async function GET(request: Request) {
       ? await prisma.channel.update({ where: { id: existing.id }, data: channelData })
       : await prisma.channel.create({ data: channelData });
 
-    const redirectUrl = `${config.appUrl}/uploads?connected=${encodeURIComponent(channel.id)}`;
+    const destination = youtubeReturnPath(request.cookies.get(YOUTUBE_RETURN_COOKIE)?.value);
+    const redirectUrl = new URL(destination, config.appUrl);
+    redirectUrl.searchParams.set('connected', channel.id);
     return NextResponse.redirect(redirectUrl, { status: 302 });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      {
-        ok: false,
-        reason: 'persistence_failed',
-        detail: err instanceof Error ? err.message : 'unknown database error'
-      },
+      { ok: false, reason: 'persistence_failed', detail: 'Studio could not save the connection. Check database availability.' },
       { status: 500 }
     );
   }

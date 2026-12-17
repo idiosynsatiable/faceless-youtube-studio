@@ -30,6 +30,14 @@ export async function POST(request: Request) {
       { status: 401 }
     );
   }
+  // In review mode the only delivery path is a specific, approved export.
+  // A caller-supplied confirmation string does not authorize a project upload.
+  if (config.production.outputMode !== 'publish') {
+    return NextResponse.json(
+      { ok: false, reason: 'review_required', detail: 'Review the finished export and confirm the channel, audience and disclosure in Autopilot.' },
+      { status: 403 }
+    );
+  }
   if (!config.youtube.enabled) {
     return NextResponse.json(
       { ok: false, reason: 'integration_disabled', detail: 'Connect a YouTube account before publishing.' },

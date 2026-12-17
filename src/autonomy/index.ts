@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Prisma } from '@prisma/client';
 import { config } from '@/lib/config';
@@ -21,18 +22,21 @@ import { generatePremiumPackage, type PremiumPackage } from '@/lib/premium-packa
 import { runCompliance, type ComplianceReport } from '@/lib/compliance-engine';
 import { generateStoryboard } from '@/lib/storyboard-engine';
 import { refreshAccessToken, verifyTargetChannel } from '@/lib/youtube-client';
+import { youtubeClient } from '@/lib/youtube-client-store';
+import { hasYouTubePermissions, YOUTUBE_OPERATOR_EMAIL, youtubeConnectionSetup } from '@/lib/youtube-connection';
+import { privateUploadJob } from '@/lib/autopilot-upload-input';
 import { fetchMostPopularVideos, type PopularVideoSignal } from '@/lib/youtube-trends';
 import { fetchVideoPerformance } from '@/lib/youtube-performance';
 import { getQueueProducer } from '@/lib/queue-producer';
 import { initializeRedisQueueProducer, shutdownRedisQueueProducer } from '@/queue/redis-bootstrap';
 import { writeGeneratedVisuals } from '@/worker/generated-visuals';
 import { writeNarrationAssets } from '@/worker/narration-assets';
+import { runProductionTick } from './production';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const RECENT_TOPIC_DAYS = 21;
 const PERFORMANCE_SNAPSHOT_HOURS = 6;
-const OPERATOR_EMAIL = process.env.OPERATOR_EMAIL ?? 'operator@faceless-studio.local';
 const INPUT_ROOT = path.resolve((process.env.WORKER_INPUT_ALLOWLIST ?? '/var/lib/faceless-studio/inputs').split(',')[0] || '/var/lib/faceless-studio/inputs');
 
 interface CandidatePayload {
@@ -50,7 +54,7 @@ interface DossierPayload {
 }
 
 export interface AutonomyTickResult {
-  status: 'disabled' | 'skipped' | 'queued';
+  status: 'disabled' | 'skipped' | 'queued' | 'failed';
   reason?: string;
   topic?: string;
   projectId?: string;
@@ -370,20 +374,28 @@ async function createAssets(userId: string, projectId: string, premium: PremiumP
 
 export async function runAutonomyTick(): Promise<AutonomyTickResult> {
   if (!config.autonomy.enabled) return { status: 'disabled', reason: 'AUTONOMY_ENABLED is false' };
+  if (config.production.outputMode === 'render') return runProductionTick();
   if (!config.ai.enabled) return { status: 'skipped', reason: 'OPENAI_API_KEY is not configured' };
-  if (!config.youtube.enabled) return { status: 'skipped', reason: 'YouTube OAuth client is not configured' };
   if (!process.env.REDIS_URL) return { status: 'skipped', reason: 'REDIS_URL is not configured' };
+  const target = privateUploadJob.shape.channelId.safeParse(config.autonomy.targetChannelId);
+  if (!target.success) return { status: 'skipped', reason: 'Set a valid YOUTUBE_TARGET_CHANNEL_ID before publishing.' };
+  // Resolve the encrypted Web client imported from Uploads as well as server configuration.
+  const youtube = await youtubeClient(config).catch(() => null);
+  if (!youtube || youtubeConnectionSetup({ ...config, youtube }).length) {
+    return { status: 'skipped', reason: 'YouTube connection settings are unavailable or incomplete.' };
+  }
 
   const prisma = getPrisma();
   if (!prisma) return { status: 'skipped', reason: 'DATABASE_URL is not configured' };
-  const user = await prisma.user.findUnique({ where: { email: OPERATOR_EMAIL } });
-  if (!user) return { status: 'skipped', reason: `operator user ${OPERATOR_EMAIL} has not completed YouTube OAuth` };
+  const user = await prisma.user.findUnique({ where: { email: YOUTUBE_OPERATOR_EMAIL } });
+  if (!user) return { status: 'skipped', reason: 'The Studio owner has not completed YouTube OAuth.' };
   const channel = await prisma.channel.findFirst({
-    where: { userId: user.id, oauthConnected: true },
-    orderBy: { updatedAt: 'desc' }
+    where: { userId: user.id, oauthConnected: true, youtubeChannelId: target.data },
+    orderBy: { oauthTokenUpdatedAt: 'desc' }
   });
-  if (!channel?.oauthRefreshTokenCipher || !channel.oauthRefreshTokenIv || !channel.oauthRefreshTokenAuthTag) {
-    return { status: 'skipped', reason: 'no connected YouTube channel with an encrypted refresh token' };
+  if (!channel?.oauthRefreshTokenCipher || !channel.oauthRefreshTokenIv || !channel.oauthRefreshTokenAuthTag ||
+      !hasYouTubePermissions(channel.oauthScope)) {
+    return { status: 'skipped', reason: 'Reconnect the configured YouTube channel and allow channel access and uploads.' };
   }
 
   const cadence = await cadenceBlocker(prisma, user.id);
@@ -398,7 +410,7 @@ export async function runAutonomyTick(): Promise<AutonomyTickResult> {
   const channelLock = await verifyTargetChannel(
     refreshed.accessToken,
     config.autonomy.targetHandle,
-    config.autonomy.targetChannelId
+    target.data
   );
   if (!channelLock.ok) return { status: 'skipped', reason: `target channel lock failed: ${channelLock.reason}` };
 
@@ -528,19 +540,16 @@ export async function runAutonomyTick(): Promise<AutonomyTickResult> {
   }
 }
 
-async function sleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export async function runAutonomyLoop(): Promise<void> {
-  const bootstrap = await initializeRedisQueueProducer();
-  if (!bootstrap.ok && bootstrap.reason !== 'no_redis_url') {
+  const bootstrap = config.production.outputMode === 'publish' ? await initializeRedisQueueProducer() : null;
+  if (bootstrap && !bootstrap.ok && bootstrap.reason !== 'no_redis_url') {
     log(`Redis queue bootstrap failed (${bootstrap.reason}): ${bootstrap.message ?? ''}`);
   }
-  const signal = { aborted: false };
+  const controller = new AbortController();
+  const { signal } = controller;
   for (const name of ['SIGTERM', 'SIGINT']) {
     process.on(name, () => {
-      signal.aborted = true;
+      controller.abort();
       log(`received ${name}; finishing current tick and stopping`);
     });
   }
@@ -552,7 +561,9 @@ export async function runAutonomyLoop(): Promise<void> {
     } catch (err) {
       log(`tick failed: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
     }
-    if (!signal.aborted) await sleep(config.autonomy.intervalMinutes * 60_000);
+    if (!signal.aborted) await delay(config.autonomy.intervalMinutes * 60_000, undefined, { signal }).catch((error) => {
+      if (!signal.aborted) throw error;
+    });
   }
   await shutdownRedisQueueProducer();
   log('controller stopped');
@@ -561,7 +572,19 @@ export async function runAutonomyLoop(): Promise<void> {
 const invokedAs = process.argv[1] ? path.resolve(process.argv[1]) : '';
 const thisModule = path.resolve(fileURLToPath(import.meta.url));
 if (invokedAs && invokedAs === thisModule) {
-  runAutonomyLoop().catch((err) => {
+  const operation = process.argv.includes('--once')
+    ? (async () => {
+        try {
+          if (config.production.outputMode === 'publish') await initializeRedisQueueProducer();
+          const result = await runAutonomyTick();
+          process.stdout.write(`${JSON.stringify(result)}\n`);
+          if (result.status === 'failed') process.exitCode = 1;
+        } finally {
+          await shutdownRedisQueueProducer();
+        }
+      })()
+    : runAutonomyLoop();
+  operation.catch((err) => {
     process.stderr.write(`[autonomy] fatal: ${err instanceof Error ? err.stack ?? err.message : String(err)}\n`);
     process.exit(1);
   });

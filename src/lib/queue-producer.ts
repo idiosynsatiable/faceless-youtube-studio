@@ -1,5 +1,8 @@
 // Queue producer shared by render-only and YouTube publish jobs.
 
+import type { AutonomousRenderPlan } from './render-input';
+import type { PrivateUploadJob } from './autopilot-upload-input';
+
 export type UploadAuthorization = 'user_confirmed' | 'owner_autopilot';
 
 export interface UploadJobRequest {
@@ -22,11 +25,14 @@ export interface RenderJobRequest {
   durationMinutes: number;
   shortsCount: number;
   storyboardScenes: number;
+  autonomousPlan?: AutonomousRenderPlan;
+  script?: string;
+  shortDurationSeconds?: 15 | 30 | 45 | 60;
   style: 'cinematic' | 'cinematic-clean' | 'punchy' | 'documentary';
   enqueuedAt: string;
 }
 
-export type PipelineJobRequest = UploadJobRequest | RenderJobRequest;
+export type PipelineJobRequest = UploadJobRequest | RenderJobRequest | PrivateUploadJob;
 
 export function isRenderJobRequest(request: PipelineJobRequest): request is RenderJobRequest {
   return request.kind === 'render';
@@ -37,7 +43,14 @@ export interface QueueEnqueueResult {
   queueKey?: string;
 }
 
+export type RenderReadiness = 'ready' | 'queue_disabled' | 'queue_unavailable' | 'worker_offline';
+
+export function workerHeartbeatKey(queueKey: string) {
+  return queueKey + ':worker-heartbeat';
+}
+
 export interface QueueProducer {
+  renderReadiness?(): Promise<RenderReadiness>;
   enqueue(request: PipelineJobRequest): Promise<QueueEnqueueResult>;
   close(): Promise<void>;
 }
@@ -78,13 +91,15 @@ export function disabledQueueProducer(): QueueProducer {
   };
 }
 
-let producerOverride: QueueProducer | null = null;
+// Next bundles instrumentation and routes separately in production. Keep the
+// process's Redis producer visible from both bundles.
+const queueRuntime = globalThis as typeof globalThis & { facelessQueueProducer?: QueueProducer };
 
 export function setQueueProducer(producer: QueueProducer | null): void {
-  producerOverride = producer;
+  queueRuntime.facelessQueueProducer = producer ?? undefined;
 }
 
 export function getQueueProducer(): QueueProducer {
-  if (producerOverride) return producerOverride;
+  if (queueRuntime.facelessQueueProducer) return queueRuntime.facelessQueueProducer;
   return disabledQueueProducer();
 }

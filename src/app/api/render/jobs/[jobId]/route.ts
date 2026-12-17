@@ -1,7 +1,6 @@
-import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { createClient } from 'redis';
-import { validateInputPath } from '@/worker/path-allowlist';
+import { outputDownloadUrl } from '@/lib/render-downloads';
 import type { JobOutcome } from '@/worker/types';
 
 export const runtime = 'nodejs';
@@ -10,30 +9,23 @@ const STATUS_KEY = 'faceless:jobs:status';
 const RESULT_KEY = 'faceless:jobs:result';
 
 function exposeOutcome(outcome: JobOutcome) {
-  const outputRoot = path.resolve(process.env.WORKER_OUTPUT_ROOT ?? '/var/lib/faceless-studio/exports');
   return {
     ...outcome,
-    outputs: outcome.outputs.map((output) => {
-      const validated = validateInputPath(output.absolutePath, [outputRoot]);
-      const relativePath = validated.ok && validated.resolved
-        ? path.relative(outputRoot, validated.resolved).split(path.sep).join('/')
-        : null;
-      return {
-        profile: output.profile,
-        width: output.width,
-        height: output.height,
-        durationSeconds: output.durationSeconds,
-        downloadUrl: relativePath ? `/api/render/files?path=${encodeURIComponent(relativePath)}` : null
-      };
-    })
+    outputs: outcome.outputs.map((output) => ({
+      profile: output.profile,
+      width: output.width,
+      height: output.height,
+      durationSeconds: output.durationSeconds,
+      downloadUrl: outputDownloadUrl(output.absolutePath)
+    }))
   };
 }
 
 export async function GET(
   _request: Request,
-  context: { params: { jobId: string } }
+  context: { params: Promise<{ jobId: string }> }
 ) {
-  const jobId = context.params.jobId;
+  const { jobId } = await context.params;
   if (!/^[A-Za-z0-9-]{8,120}$/.test(jobId)) {
     return NextResponse.json({ error: 'invalid_job_id' }, { status: 400 });
   }
@@ -42,7 +34,7 @@ export async function GET(
     return NextResponse.json({ error: 'queue_disabled', detail: 'REDIS_URL is not configured.' }, { status: 503 });
   }
 
-  const client = createClient({ url: redisUrl });
+  const client = createClient({ url: redisUrl, socket: { connectTimeout: 2500, reconnectStrategy: false } });
   client.on('error', () => undefined);
   try {
     await client.connect();
@@ -61,7 +53,7 @@ export async function GET(
     return NextResponse.json({ error: 'job_not_found' }, { status: 404 });
   } catch (err) {
     return NextResponse.json(
-      { error: 'status_unavailable', detail: err instanceof Error ? err.message : 'unknown error' },
+      { error: 'status_unavailable', detail: 'Could not reach the render queue.' },
       { status: 503 }
     );
   } finally {

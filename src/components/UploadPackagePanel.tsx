@@ -1,31 +1,16 @@
-import { config } from '@/lib/config';
-import { preparePackage } from '@/lib/youtube-upload';
-
 export default function UploadPackagePanel() {
-  const pkg = preparePackage({
-    title: 'Index funds explained',
-    description: 'Calm beginner guide. Disclosures in description.',
-    tags: ['index funds', 'investing basics'],
-    category: '27',
-    privacyStatus: 'private'
-  });
   return (
-    <div className="card space-y-4">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-lg font-semibold">Upload package</h2>
-        <span className={`tag ${config.youtube.enabled ? 'border-signal-500 text-signal-400' : ''}`}>
-          {config.youtube.enabled ? 'YouTube connected' : 'Disabled-safe mode'}
-        </span>
-      </div>
-      <p className="text-sm">Filename: <span className="font-mono">{pkg.filename}</span></p>
-      <p className="text-sm">Privacy: {pkg.privacyStatus}</p>
-      <p className="text-sm">Category: {pkg.category}</p>
-      {pkg.warnings.length > 0 ? (
-        <ul className="text-xs text-accent-400">
-          {pkg.warnings.map((w) => <li key={w}>{w}</li>)}
-        </ul>
-      ) : null}
-      <p className="text-xs text-ink-300">Publishing requires explicit user authorization. We never publish without your click.</p>
-    </div>
+    <section className="card space-y-4" aria-labelledby="private-uploads">
+      <h2 className="text-lg font-semibold" id="private-uploads">Send a reviewed video to YouTube</h2>
+      <p className="text-sm text-ink-300">
+        Open a finished master or Short in Autopilot and choose <strong>Review upload</strong>.
+        Preview the exact video, confirm the destination channel, and check the description and sources.
+      </p>
+      <p className="text-sm text-ink-300">
+        Choose the audience and synthetic content disclosure before selecting <strong>Upload as private</strong>.
+        Keep each MP4 under 200 MB. You can check processing in YouTube Studio after the transfer.
+      </p>
+      <a href="/autopilot" className="btn-primary inline-flex">Open Autopilot</a>
+    </section>
   );
 }

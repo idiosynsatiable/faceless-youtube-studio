@@ -25,7 +25,7 @@ export const EXPORT_PROFILES: ExportProfile[] = [
 
 export interface AssemblyPlan {
   outputBaseFilename: string;
-  timeline: { sceneIndex: number; durationSeconds: number; transition: string }[];
+  timeline: { sceneIndex: number; durationSeconds: number; transition: string; motion?: 'push-in' | 'pull-back' | 'still' }[];
   pacing: 'cinematic' | 'cinematic-clean' | 'punchy' | 'documentary';
   bRollPlacement: string[];
   captions: string;
@@ -35,16 +35,16 @@ export interface AssemblyPlan {
   sfxNotes: string;
   colorStyle: string;
   exportProfiles: ExportProfile[];
-  shortClips: { source: string; durationSeconds: number; profile: string }[];
+  shortClips: { source: string; durationSeconds: number; profile: string; startSeconds?: number }[];
   ffmpegPipeline: string[];
   safetyNotes: string[];
 }
 
 export function planVideoAssembly(input: VideoPlanInput): AssemblyPlan {
-  const sceneSeconds = Math.max(8, Math.round((input.durationMinutes * 60) / input.storyboardScenes));
+  const totalSeconds = Math.round(input.durationMinutes * 60);
   const timeline = Array.from({ length: input.storyboardScenes }, (_, i) => ({
     sceneIndex: i + 1,
-    durationSeconds: sceneSeconds,
+    durationSeconds: Math.floor((i + 1) * totalSeconds / input.storyboardScenes) - Math.floor(i * totalSeconds / input.storyboardScenes),
     transition: i === input.storyboardScenes - 1 ? 'fade out' : 'cut on motion'
   }));
   const profile = (input.style as AssemblyPlan['pacing']) ?? 'cinematic-clean';

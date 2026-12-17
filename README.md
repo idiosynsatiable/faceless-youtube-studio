@@ -6,11 +6,33 @@ Faceless YouTube Studio is an AI-assisted market intelligence and faceless video
 
 The product never uses fake engagement, bot traffic, fake subscribers, fake likes, comment spam, view manipulation, stolen copyrighted content, misleading metadata, harmful misinformation, or deceptive monetization tactics.
 
-## Deploy with Vercel
+## Make a video
+
+1. Start the full stack with Docker Compose or the Railway web container. Set `STUDIO_ACCESS_PASSWORD` in the environment and sign in as `owner`.
+2. Open `/studio`. Enter a title and paste an English narration script, or add your own footage or stills. A script generates local synthetic narration, approximate captions, and title cards when you provide no visuals.
+3. Check the scene plan and use the arrows to reorder assets. Studio checks file sizes and soundtrack conflicts before upload. Short scripts produce fewer scenes. If visuals outnumber the available scenes, remove extras or extend the script.
+4. Choose how many vertical clips to cut and a clip length of 15, 30, 45, or 60 seconds. A short source can produce fewer clips.
+5. Wait for the queue and worker to connect, then render the 1080p master. Use the preview selector to review each cut. Download the master, vertical clips, square preview, thumbnail, and caption track when present. The Videos page keeps the recent render list for the current browser.
+
+Studio keeps your script and settings in this browser tab when session storage is available. Reattach media after a reload. New video clears the current draft. Completed renders appear in Videos when browser history storage is available.
+
+OpenAI and YouTube credentials are optional for video rendering. See [deployment](docs/DEPLOYMENT.md) for media persistence and account setup.
+
+Quick Cut is available from Studio for short local projects. It turns a script and optional stills or an audio file into a vertical, square or widescreen video up to four minutes, plus an SRT caption file. Check the video and captions before uploading. The main Studio workflow supports automatic narration and FFmpeg exports.
+
+To use Quick Cut on its own, open `public/local-studio/index.html` in a browser with Canvas Capture and MediaRecorder support, or run `npm run package:quick-cut -- /path/to/Quick-Cut.html` to create a single file. Quick Cut uses MP4 when the browser supports it and WebM otherwise. Keep the tab visible while the video renders in real time. Split, reorder and duplicate scenes, undo edits, scrub through the cut or export captions separately. Text drafts stay in the browser when local storage is available. Save a private `.qcut` project to keep audio and stills with your edits. Open project restores the bundled media. Save narration plan exports text for the [offline FFmpeg command](docs/DEPLOYMENT.md#render-a-reviewed-script-offline). It does not transfer media or browser timing.
+
+## Autonomous production
+
+Enable the render controller to discover and research topics on a schedule, select an angle, write and review the narration, design scenes, and render to the owner workspace. The Autopilot page shows sources, job status, previews and download links. The render controller runs with Firecrawl, OpenAI and Redis and can produce files without a connected YouTube account.
+
+[Configure and verify autonomous production](./docs/DEPLOYMENT.md#autonomous-production)
+
+## Deploy the web interface with Vercel
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fidiosynsatiable%2Ffaceless-youtube-studio&env=DATABASE_URL,JWT_SECRET,NEXT_PUBLIC_APP_URL&envDescription=DATABASE_URL%20%3D%20pooled%20Postgres%20URL%20%28Neon%20%2F%20Vercel%20Postgres%20%2F%20Supabase%29.%20JWT_SECRET%20%3D%20generate%20with%20%60openssl%20rand%20-base64%2048%60.%20NEXT_PUBLIC_APP_URL%20%3D%20the%20final%20Vercel%20URL%20or%20your%20custom%20domain.&envLink=https%3A%2F%2Fgithub.com%2Fidiosynsatiable%2Ffaceless-youtube-studio%2Fblob%2Fmain%2FLAUNCH_CHECKLIST.md&project-name=faceless-youtube-studio&repository-name=faceless-youtube-studio)
 
-The button opens Vercel's import flow pre-filled for this repo. The three required env vars are prompted in the form. After the first deploy, add the optional integration env vars (`STRIPE_*`, `YOUTUBE_*`, `REDIS_URL`, `OPENAI_API_KEY`) per `LAUNCH_CHECKLIST.md`. The app boots in disabled-safe mode until each integration is configured.
+The button opens Vercel's import flow pre-filled for this repo. The three required env vars are prompted in the form. After the first deploy, add the optional integration env vars (`STRIPE_*`, `YOUTUBE_*`, `REDIS_URL`, `OPENAI_API_KEY`) per `LAUNCH_CHECKLIST.md`. Set `STUDIO_ACCESS_PASSWORD` for access to the owner workspace. Use the Docker service for actual rendering because the web process and FFmpeg need the same media filesystem.
 
 ## Quick links
 
@@ -42,12 +64,12 @@ Next.js App Router, TypeScript, Tailwind CSS, PostgreSQL via Prisma, Redis-ready
 git clone <your-fork-of-this-repo>
 cd faceless-youtube-studio
 cp .env.example .env
-npm install
+npm ci
 ```
 
 ## Environment setup
 
-The product runs end to end with no third-party keys configured. YouTube OAuth, Stripe billing, and AI provider features all support a disabled-safe mode that returns clear 503 responses until env vars are filled in.
+The manual render workflow runs with Redis and FFmpeg and needs no third-party keys. YouTube OAuth, Stripe billing, and AI provider features all support a disabled-safe mode that returns clear 503 responses until env vars are filled in.
 
 Configure `.env` from `.env.example`. To enable optional integrations, fill in the matching keys.
 

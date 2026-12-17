@@ -24,7 +24,8 @@ export async function fetchMostPopularVideos(
   accessToken: string,
   regionCode = 'US',
   maxResults = 25,
-  fetchImpl: FetchLike = fetch
+  fetchImpl: FetchLike = fetch,
+  publicApiKey = ''
 ): Promise<PopularVideoSignal[]> {
   const params = new URLSearchParams({
     part: 'snippet,statistics',
@@ -33,7 +34,8 @@ export async function fetchMostPopularVideos(
     maxResults: String(Math.max(5, Math.min(50, Math.round(maxResults))))
   });
   const res = await fetchImpl(`${VIDEOS_URL}?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${accessToken}` }
+    signal: AbortSignal.timeout(20_000),
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : { 'X-Goog-Api-Key': publicApiKey }
   });
   const payload = await res.json().catch(() => null) as {
     items?: Array<{
