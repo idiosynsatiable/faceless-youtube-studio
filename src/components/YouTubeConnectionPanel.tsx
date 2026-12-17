@@ -28,7 +28,7 @@ export default async function YouTubeConnectionPanel({ destination }: { destinat
             className="inline-block break-all font-mono text-sm text-signal-400 underline underline-offset-4">{pinned}</a>
           <p className="text-sm text-ink-300">Faceless checks both the handle and channel ID before uploading. Choosing another channel in Google will stop the upload.</p>
         </>}
-        {config.autonomy.outputMode === 'render' && <p className="text-sm text-ink-200">Automatic publishing is off. Reviewed uploads from Autopilot are private.</p>}
+        {config.production.outputMode === 'render' && <p className="text-sm text-ink-200">Automatic publishing is off. Reviewed uploads from Autopilot are private.</p>}
       </div>
       {account.status === 'saved' && (
         <p className="text-sm">
