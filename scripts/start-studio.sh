@@ -14,6 +14,11 @@ if [[ "$EUID" -eq 0 && -x /usr/sbin/gosu ]]; then
   chown studio:studio "$input_root" "$WORKER_OUTPUT_ROOT"
   exec gosu studio bash "$0"
 fi
+# The operator enables vault loading only after an approved pairing. Pass the
+# credential in process memory, never as a command-line argument or shell output.
+if [[ "${OPENAI_USE_STUDIO_KEY:-}" == "1" && -z "${OPENAI_API_KEY:-}" && "${STUDIO_VAULT_BOOT:-}" != "done" ]]; then
+  exec node --import tsx src/runner/studio-vault.ts
+fi
 if [[ -n "${DATABASE_URL:-}" ]]; then
   node node_modules/prisma/build/index.js migrate deploy
 fi

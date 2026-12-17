@@ -124,6 +124,15 @@ try {
     } else {
       console.log('[studio-check] PASS owner-only YouTube page and client import access control');
     }
+    stage = 'OpenAI setup isolation';
+    assert.equal((await read('/connect/openai', false)).status, 200);
+    const unpaired = await fetch(origin + '/api/openai/pair', {
+      method:'POST', redirect:'error', signal:AbortSignal.timeout(8000),
+      headers:{Origin:publicOrigin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json'},
+      body:JSON.stringify({action:'save',key:'denied'})
+    });
+    assert.equal(unpaired.status,403);
+    console.log('[studio-check] PASS unpaired OpenAI save rejected');
     stage = 'phone setup isolation';
     const page = await read('/connect/firecrawl', false);
     assert.equal(page.status, 200);
