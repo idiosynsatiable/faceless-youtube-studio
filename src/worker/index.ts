@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { config as runtimeConfig } from '@/lib/config';
 import { getPrisma } from '@/lib/db';
 import { decryptSecret } from '@/lib/crypto-vault';
+import { privateUploadJob } from '@/lib/autopilot-upload-input';
+import { verifyTargetChannel } from '@/lib/youtube-client';
+import { hasYouTubePermissions, YOUTUBE_OPERATOR_EMAIL } from '@/lib/youtube-connection';
 import {
   isRenderJobRequest,
   type PipelineJobRequest,
@@ -102,6 +105,13 @@ async function renderRequest(
     };
   }
 
+  const target = privateUploadJob.shape.channelId.safeParse(runtimeConfig.autonomy.targetChannelId);
+  if (!target.success) {
+    return {
+      jobId: request.id, status: 'rejected', outputs: [], log: ['YouTube channel ID is missing or invalid.'],
+      errorMessage: 'Set a valid YOUTUBE_TARGET_CHANNEL_ID before publishing.'
+    };
+  }
   const prisma = getPrisma();
   if (!prisma) {
     return {
@@ -134,14 +144,26 @@ async function renderRequest(
 
   const project = await prisma.videoProject.findUnique({ where: { id: uploadRequest.videoProjectId } });
   const channel = project?.channelId
-    ? await prisma.channel.findUnique({ where: { id: project.channelId } })
+    ? await prisma.channel.findUnique({
+        where: { id: project.channelId, userId: project.userId, user: { email: YOUTUBE_OPERATOR_EMAIL } }
+      })
     : null;
-  if (!channel || !channel.oauthConnected || !channel.oauthRefreshTokenCipher) {
+  if (!channel || !channel.oauthConnected || !channel.oauthRefreshTokenCipher ||
+      channel.youtubeChannelId !== target.data || !hasYouTubePermissions(channel.oauthScope)) {
     return {
       ...assemblyOutcome,
-      log: [...assemblyOutcome.log, 'youtube upload skipped: channel not connected']
+      status: 'rejected',
+      errorMessage: 'Reconnect the configured YouTube channel before uploading this project.',
+      log: [...assemblyOutcome.log, 'YouTube project channel or grant does not match the Studio target.']
     };
   }
+
+  // Each transfer gets a new access token. Check that exact token against both
+  // the channel ID and handle before starting any resumable upload session.
+  const verifyChannel = async (accessToken: string) => (await verifyTargetChannel(
+    accessToken, runtimeConfig.autonomy.targetHandle, target.data, (url, init) =>
+      fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(20_000) })
+  )).ok;
 
   let refreshToken: string;
   try {
@@ -177,6 +199,7 @@ async function renderRequest(
     const upload = await uploadVideoToYouTube({
       filePath: master.absolutePath,
       refreshToken,
+      verifyChannel,
       title,
       description,
       tags,
@@ -261,6 +284,7 @@ async function renderRequest(
       const shortUpload = await uploadVideoToYouTube({
         filePath: short.filePath,
         refreshToken,
+        verifyChannel,
         title: short.title,
         description: short.description,
         tags: short.tags,
@@ -272,6 +296,12 @@ async function renderRequest(
 
       if (!shortUpload.ok) {
         uploadLog.push(`short ${short.index + 1} upload failed without retrying master: ${shortUpload.reason} ${shortUpload.detail}`);
+        if (shortUpload.reason === 'target_channel_unverified') {
+          return {
+            ...assemblyOutcome, status: 'rejected', log: [...assemblyOutcome.log, ...uploadLog],
+            errorMessage: 'YouTube channel verification failed. Remaining Shorts were not sent.'
+          };
+        }
         try {
           await prisma.shortsProject.create({
             data: {

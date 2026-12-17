@@ -106,6 +106,18 @@ try {
     assert.equal(uploads.status, 200);
     const html = await uploads.text();
     assert(html.includes('YouTube channel'));
+    const pin = process.env.YOUTUBE_TARGET_CHANNEL_ID;
+    if (pin) {
+      assert(/^UC[\w-]{22}$/.test(pin));
+      assert(html.includes('Locked upload destination'));
+      assert(html.includes('https://www.youtube.com/channel/' + pin + '"'));
+      assert(html.includes('https://studio.youtube.com/channel/' + pin + '/content'));
+      assert(html.includes(process.env.YOUTUBE_TARGET_HANDLE || '@idiosynsatiable'));
+      const saved = html.includes('Google authorization saved');
+      const status = saved ? 'saved' : html.includes('Google authorization pending') ? 'pending' : 'unavailable';
+      console.log('[studio-check] PASS pinned channel ' + pin + ' Google=' + status +
+        ' manual=' + html.includes('Automatic publishing is off.'));
+    }
     if (html.includes('Set up YouTube with Google Cloud')) {
       assert(html.includes(publicOrigin + '/api/youtube/callback'));
       console.log('[studio-check] PASS owner-only Google client import and Studio callback');
@@ -138,6 +150,25 @@ try {
     if (process.env.FIRECRAWL_PAIR_APPROVAL && Number(process.env.FIRECRAWL_PAIR_APPROVAL.split(':')[1]) > Date.now()) console.log('[studio-check] Phone approval window configured');
     console.log('[studio-check] PASS phone setup page and unapproved device rejection');
     console.log('[studio-check] PASS Firecrawl owner gate, storage status, settings and authorization redirect');
+  }
+  // Check the server credential using read-only model discovery. Never run a
+  // paid generation on startup or return provider payloads to application logs.
+  if (process.env.OPENAI_API_KEY) {
+    try {
+      const check = await fetch('https://api.openai.com/v1/models', {
+        redirect: 'error', signal: AbortSignal.timeout(12000),
+        headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY }
+      });
+      if (check.ok) {
+        const catalog = await check.json();
+        const available = new Set(catalog.data.map(item => item.id));
+        console.log('[studio-check] OpenAI authenticated. Script model listed=' +
+          available.has(process.env.OPENAI_AUTONOMY_MODEL || 'gpt-5.1') + ' voice model listed=' +
+          available.has(process.env.OPENAI_TTS_MODEL || 'tts-1-hd'));
+      } else {
+        console.log('[studio-check] OpenAI model list HTTP ' + check.status);
+      }
+    } catch { console.log('[studio-check] OpenAI model availability unknown'); }
   }
   let previous = await readFile(receipt, 'utf8').then(JSON.parse).catch(e => {
     if (e.code !== 'ENOENT') throw e;
