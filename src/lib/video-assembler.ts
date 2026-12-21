@@ -75,7 +75,7 @@ export function planVideoAssembly(input: VideoPlanInput): AssemblyPlan {
       'Stage 2: normalize all assets to a common codec (h264 + aac) and target framerate',
       'Stage 3: assemble timeline with concat demuxer using a generated, sanitized list file',
       'Stage 4: overlay captions and lower-thirds using a generated subtitle file',
-      'Stage 5: export master at 1080p, then export Shorts and previews from master',
+      'Stage 5: export master and previews; recompose clean timeline for Shorts before adding portrait captions',
       'Stage 6: write outputs to /var/lib/faceless-studio/exports/<userId>/<projectId>/<safeFilename>'
     ],
     safetyNotes: [
@@ -86,3 +86,4 @@ export function planVideoAssembly(input: VideoPlanInput): AssemblyPlan {
     ]
   };
 }
+

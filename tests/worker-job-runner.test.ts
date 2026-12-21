@@ -25,6 +25,7 @@ function buildJob(overrides: Partial<AssemblyJob> = {}): AssemblyJob {
     id: 'job-1',
     scope: { userId: 'user1', projectId: 'proj1', baseFilename: 'index-funds-explained' },
     plan,
+    subtitlesText: '1\n00:00:00,000 --> 00:00:01,000\nSample caption\n',
     inputs: [
       { path: '/srv/inputs/user1/proj1/scene1.mp4', role: 'broll', license: 'creator-owned' },
       { path: '/srv/inputs/user1/proj1/narration.wav', role: 'narration', license: 'creator-owned' }
@@ -64,7 +65,7 @@ describe('worker job runner', () => {
     const baseExportCount = plan.exportProfiles.filter((profile) => profile.aspect !== '9:16').length;
     const exportCount = baseExportCount + plan.shortClips.length;
     // Timeline renderer: one normalization per scene, then concat, audio mux, captions, then exports.
-    const expectedSpawnCount = plan.timeline.length + 1 + 1 + 1 + exportCount;
+    const expectedSpawnCount = plan.timeline.length + 1 + 1 + 1 + 1 + exportCount;
     expect(spawnFn).toHaveBeenCalledTimes(expectedSpawnCount);
     expect(outcome.outputs.length).toBe(exportCount);
     expect(outcome.outputs.filter((output) => output.profile.startsWith('YouTube Short '))).toHaveLength(plan.shortClips.length);
@@ -105,3 +106,4 @@ describe('worker job runner', () => {
     }
   });
 });
+

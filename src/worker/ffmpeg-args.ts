@@ -1,6 +1,7 @@
 // FFmpeg argument builder. Produces argv arrays only; commands are executed with shell:false.
 
 import path from 'node:path';
+import { PORTRAIT_FILTER } from './safe-zone';
 import type { AssemblyPlan, ExportProfile } from '@/lib/video-assembler';
 
 export type SafeArg = string;
@@ -242,6 +243,7 @@ export interface BuiltPipeline {
   concatListContent: string;
   audioStage?: StageArgs;
   overlayStage: StageArgs;
+  portraitOverlayStage?: StageArgs;
   exportStages: StageArgs[];
   outputs: string[];
 }
@@ -266,11 +268,19 @@ export function buildPipeline(ctx: BuildContext, plan: AssemblyPlan, srtPath: st
     ?? { name: 'YouTube Shorts 9:16', width: 1080, height: 1920, aspect: '9:16', bitrateKbps: 8000, fps: 30, audioKbps: 192 };
   const totalDuration = Math.max(1, plan.timeline.reduce((sum, scene) => sum + scene.durationSeconds, 0));
   const shortCount = plan.shortClips.length;
+  if (shortCount && (shortProfile.width !== 1080 || shortProfile.height !== 1920)) throw new UnsafeArgumentError('portrait safe-zone requires 1080x1920', shortProfile.name);
+  const portraitOverlayStage = shortCount ? buildOverlayArgs(ctx, audioStage?.outputPath ?? concatStage.outputPath, path.join(ctx.workDir, 'portrait.ass')) : undefined;
+  if (portraitOverlayStage) {
+    portraitOverlayStage.outputPath = path.join(ctx.workDir, 'portrait.with_captions.mp4');
+    portraitOverlayStage.args[portraitOverlayStage.args.length - 1] = safeArg(portraitOverlayStage.outputPath);
+    const filterIndex=portraitOverlayStage.args.indexOf('-vf')+1;
+    portraitOverlayStage.args[filterIndex]=safeArg(PORTRAIT_FILTER + ',subtitles=' + path.join(ctx.workDir,'portrait.ass'));
+  }
   for (let i = 0; i < shortCount; i += 1) {
     const clipDuration = Math.min(plan.shortClips[i].durationSeconds, totalDuration);
     const latestStart = Math.max(0, totalDuration - clipDuration);
     const start = shortCount <= 1 ? 0 : Math.round((latestStart * i) / (shortCount - 1));
-    exportStages.push(buildShortExportArgs(ctx, overlayStage.outputPath, shortProfile, i, start, clipDuration));
+    exportStages.push(buildShortExportArgs(ctx, portraitOverlayStage!.outputPath, shortProfile, i, start, clipDuration));
   }
 
   return {
@@ -282,7 +292,9 @@ export function buildPipeline(ctx: BuildContext, plan: AssemblyPlan, srtPath: st
     concatListContent,
     audioStage,
     overlayStage,
+    portraitOverlayStage,
     exportStages,
     outputs: exportStages.map((stage) => stage.outputPath)
   };
 }
+

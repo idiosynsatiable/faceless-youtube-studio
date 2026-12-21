@@ -58,11 +58,14 @@ describe('worker ffmpeg args', () => {
     expect(pipeline.overlayStage.outputPath.endsWith('.with_captions.mp4')).toBe(true);
     expect(pipeline.exportStages.filter((stage) => stage.stage === 'export_short')).toHaveLength(2);
 
+    expect(pipeline.portraitOverlayStage?.args.join(' ')).toContain('portrait.ass');
+    expect(pipeline.exportStages.filter(s => s.stage === 'export_short').every(s => s.args.includes(pipeline.portraitOverlayStage!.outputPath))).toBe(true);
     const allArgs = [
       ...pipeline.normalizeStages.flatMap((stage) => stage.args),
       ...pipeline.concatStage.args,
       ...(pipeline.audioStage?.args ?? []),
       ...pipeline.overlayStage.args,
+      ...(pipeline.portraitOverlayStage?.args ?? []),
       ...pipeline.exportStages.flatMap((stage) => stage.args)
     ];
     for (const arg of allArgs) {
@@ -147,3 +150,4 @@ describe('worker ffmpeg args', () => {
     expect(pipeline.audioStage?.args).toContain('[1:a][2:a]amix=inputs=2:duration=longest:weights=1 0.25,apad[aout]');
   });
 });
+
