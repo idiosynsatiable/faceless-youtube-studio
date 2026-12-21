@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import type { AssemblyJob, JobOutcome, WorkerConfig } from './types';
 import { validateInputPath, safeJoinUnderRoot } from './path-allowlist';
 import { buildPipeline, UnsafeArgumentError, type StageArgs, type BuiltPipeline } from './ffmpeg-args';
+import { portraitAss } from './safe-zone';
 import { realSpawn, type SpawnFn } from './spawn';
 
 export interface JobRunnerOptions {
@@ -13,11 +14,13 @@ export interface JobRunnerOptions {
   fsImpl?: {
     mkdir: (p: string, opts: { recursive: boolean }) => Promise<void>;
     writeFile: (p: string, data: string) => Promise<void>;
+    readFile?: (p: string) => Promise<string>;
   };
   defaultSubtitlesText?: string;
 }
 
 const DEFAULT_FS = {
+  readFile: (p: string) => fs.readFile(p, 'utf8'),
   mkdir: async (p: string, opts: { recursive: boolean }) => {
     await fs.mkdir(p, opts);
   },
@@ -87,6 +90,7 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
   await fsImpl.mkdir(outputDir, { recursive: true });
 
   const uploadedCaption = validatedInputs.find((input) => input.role === 'caption_track');
+  const fallback = options.defaultSubtitlesText ?? job.subtitlesText ?? '1\n00:00:00,000 --> 00:00:01,000\n\n';
   let captionPath: string;
   if (uploadedCaption) {
     captionPath = uploadedCaption.path;
@@ -95,11 +99,20 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
     captionPath = path.join(workDir, `${job.scope.baseFilename}.srt`);
     await fsImpl.writeFile(
       captionPath,
-      options.defaultSubtitlesText ?? job.subtitlesText ?? '1\n00:00:00,000 --> 00:00:01,000\n\n'
+      fallback
     );
     log.push('no caption track uploaded; using empty safe caption track');
   }
 
+  if (job.plan.shortClips.length) {
+    try {
+      const input = uploadedCaption ? await (fsImpl.readFile ?? ((p: string) => fs.readFile(p, 'utf8')))(captionPath) : fallback;
+      await fsImpl.writeFile(path.join(workDir, 'portrait.ass'), portraitAss(input));
+      log.push('Portrait caption layout validated against conservative cross-platform safe zone');
+    } catch (err) {
+      return { jobId: job.id, status: 'rejected', outputs: [], log: [...log, 'Portrait safe-zone gate failed: ' + String(err)], errorMessage: String(err), errorCategory: 'unsafe_argument' };
+    }
+  }
   let pipeline: BuiltPipeline;
   try {
     pipeline = buildPipeline(
@@ -128,6 +141,7 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
     pipeline.concatStage,
     ...(pipeline.audioStage ? [pipeline.audioStage] : []),
     pipeline.overlayStage,
+    ...(pipeline.portraitOverlayStage ? [pipeline.portraitOverlayStage] : []),
     ...pipeline.exportStages
   ];
 
@@ -173,3 +187,4 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
   log.push(`completed ${outputs.length} export(s)`);
   return { jobId: job.id, status: 'completed', outputs, log };
 }
+

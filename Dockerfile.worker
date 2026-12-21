@@ -3,7 +3,7 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates dumb-init tini \
+  && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core ca-certificates dumb-init tini \
   && rm -rf /var/lib/apt/lists/*
 
 FROM base AS deps
@@ -33,3 +33,4 @@ ENV NODE_ENV=production \
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "--enable-source-maps", "node_modules/.bin/tsx", "src/worker/index.ts"]
+

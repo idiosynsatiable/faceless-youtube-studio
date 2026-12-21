@@ -41,7 +41,7 @@ async function main() {
     const plan = planVideoAssembly({
       title: 'FFmpeg render smoke',
       durationMinutes: 1,
-      shortsCount: 0,
+      shortsCount: 1,
       storyboardScenes: 1,
       style: 'cinematic-clean'
     });
@@ -70,9 +70,11 @@ async function main() {
     };
 
     const outcome = await runAssemblyJob(job, { config });
-    if (outcome.status !== 'completed' || outcome.outputs.length !== 1) {
+    if (outcome.status !== 'completed' || outcome.outputs.length !== 2) {
       throw new Error(`render smoke failed: ${JSON.stringify(outcome)}`);
     }
+    const portrait = outcome.outputs.find(output => output.width === 1080 && output.height === 1920);
+    if (!portrait || (await stat(portrait.absolutePath)).size < 1024) throw new Error('portrait smoke missing output');
     const outputStat = await stat(outcome.outputs[0].absolutePath);
     if (!outputStat.isFile() || outputStat.size < 1024) {
       throw new Error(`render smoke output is invalid: ${outcome.outputs[0].absolutePath} (${outputStat.size} bytes)`);
@@ -87,3 +89,4 @@ main().catch((error) => {
   process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
   process.exit(1);
 });
+
