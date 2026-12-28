@@ -1,3 +1,4 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { uploadPublishInput, uploadPrepareInput } from '@/lib/validators';
@@ -19,6 +20,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
   }
 
+  if (isFnjProject({metadata:body})) return NextResponse.json({error:'standard11_release_blocked',detail:LEGACY_BLOCK},{status:409});
   const parsed = uploadPublishInput.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -102,3 +104,4 @@ export async function POST(request: Request) {
     { status: 202 }
   );
 }
+

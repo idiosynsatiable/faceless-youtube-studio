@@ -1,3 +1,4 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 // Job runner for the safe FFmpeg assembly pipeline.
 
 import path from 'node:path';
@@ -35,6 +36,7 @@ function outputDirFor(config: WorkerConfig, job: AssemblyJob): string {
 }
 
 export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions): Promise<JobOutcome> {
+  if (isFnjProject({...job.scope,title:job.scope.baseFilename,inputs:job.inputs.map(i=>i.path)})) return {jobId:job.id,status:'rejected',outputs:[],log:[LEGACY_BLOCK],errorMessage:LEGACY_BLOCK,errorCategory:'invalid_input_path'};
   const log: string[] = [];
   const outputs: JobOutcome['outputs'] = [];
   const spawnFn = options.spawn ?? realSpawn;
@@ -173,3 +175,4 @@ export async function runAssemblyJob(job: AssemblyJob, options: JobRunnerOptions
   log.push(`completed ${outputs.length} export(s)`);
   return { jobId: job.id, status: 'completed', outputs, log };
 }
+

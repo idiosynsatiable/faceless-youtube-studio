@@ -1,3 +1,4 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -27,11 +28,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
   }
 
+  if (isFnjProject({metadata:body})) return NextResponse.json({error:'standard11_required',detail:LEGACY_BLOCK},{status:409});
   const parsed = renderJobInput.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: 'invalid_input', details: parsed.error.flatten() }, { status: 400 });
   }
 
+  if (isFnjProject(parsed.data)) return NextResponse.json({error:'standard11_required',detail:LEGACY_BLOCK},{status:409});
   const job: RenderJobRequest = {
     kind: 'render',
     id: randomUUID(),
@@ -66,3 +69,4 @@ export async function POST(request: Request) {
     );
   }
 }
+

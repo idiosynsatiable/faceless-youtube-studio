@@ -1,3 +1,4 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 // Hydrates a render-only request directly from the shared asset volume.
 
 import fs from 'node:fs/promises';
@@ -42,6 +43,7 @@ export async function hydrateRenderRequest(
   request: RenderJobRequest,
   deps: RenderHydratorDeps
 ): Promise<RenderHydrationResult> {
+  if (isFnjProject(request)) return {ok:false, reason:'inputs_dir_unreadable', detail:LEGACY_BLOCK};
   const root = deps.config.inputsAllowlist[0] ?? '/var/lib/faceless-studio/inputs';
   const projectDir = path.join(root, request.userId, request.projectId);
   const fsImpl = deps.fsImpl ?? DEFAULT_FS;
@@ -104,3 +106,4 @@ export async function hydrateRenderRequest(
     }
   };
 }
+

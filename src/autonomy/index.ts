@@ -369,6 +369,7 @@ async function createAssets(userId: string, projectId: string, premium: PremiumP
 }
 
 export async function runAutonomyTick(): Promise<AutonomyTickResult> {
+  if (process.env.FACELESS_LEGACY_AUTONOMY_OPT_IN !== 'true') return { status: 'disabled', reason: 'Standard 11: generic autonomous production paused; explicit legacy opt-in required' };
   if (!config.autonomy.enabled) return { status: 'disabled', reason: 'AUTONOMY_ENABLED is false' };
   if (!config.ai.enabled) return { status: 'skipped', reason: 'OPENAI_API_KEY is not configured' };
   if (!config.youtube.enabled) return { status: 'skipped', reason: 'YouTube OAuth client is not configured' };
@@ -566,3 +567,4 @@ if (invokedAs && invokedAs === thisModule) {
     process.exit(1);
   });
 }
+

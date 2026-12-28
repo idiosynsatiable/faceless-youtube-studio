@@ -1,3 +1,4 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 // YouTube resumable video upload — pure fetch, no googleapis dependency.
 //
 // Two-step flow per https://developers.google.com/youtube/v3/docs/videos/insert
@@ -44,6 +45,7 @@ export interface YouTubeUploadResult {
 export interface YouTubeUploadFailure {
   ok: false;
   reason:
+    | 'release_blocked'
     | 'refresh_failed'
     | 'init_failed'
     | 'init_no_location'
@@ -58,6 +60,7 @@ export async function uploadVideoToYouTube(
   input: YouTubeUploadInput,
   fetchImpl: FetchLike = fetch
 ): Promise<YouTubeUploadResult | YouTubeUploadFailure> {
+  if (isFnjProject({title:input.title,metadata:[input.description,input.tags],inputs:[input.filePath]})) return {ok:false,reason:'release_blocked',detail:LEGACY_BLOCK};
   // Pre-flight: confirm the file is readable and within the single-PUT limit.
   let fileBytes: Buffer;
   try {
@@ -169,3 +172,4 @@ export async function uploadVideoToYouTube(
     uploadUrl
   };
 }
+

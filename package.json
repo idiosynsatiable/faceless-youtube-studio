@@ -8,6 +8,8 @@
     "node": ">=18.18.0"
   },
   "scripts": {
+    "fnj": "node scripts/fnj-standard11.mjs",
+    "test:fnj": "node --test tests/fnj-standard11.test.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -47,3 +49,4 @@
     "vitest": "2.0.5"
   }
 }
+

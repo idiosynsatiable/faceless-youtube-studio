@@ -1,3 +1,4 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 // Hydrates an UploadJobRequest popped from the queue into a full AssemblyJob.
 
 import fs from 'node:fs/promises';
@@ -79,6 +80,7 @@ export async function hydrateUploadRequest(request: UploadJobRequest, deps: Hydr
   const project = await deps.prisma.videoProject.findUnique({ where: { id: request.videoProjectId } });
   if (!project) return { ok: false, reason: 'project_not_found', videoProjectId: request.videoProjectId };
 
+  if (isFnjProject({userId:project.userId, projectId:project.id, title:project.title, metadata:project.metadataJson})) return {ok:false, reason:'inputs_dir_unreadable', detail:LEGACY_BLOCK};
   const root = inputsRootFor(deps.config);
   const projectDir = path.join(root, project.userId, project.id);
   const fsImpl = deps.fsImpl ?? DEFAULT_FS;
@@ -123,3 +125,4 @@ export async function hydrateUploadRequest(request: UploadJobRequest, deps: Hydr
     }
   };
 }
+

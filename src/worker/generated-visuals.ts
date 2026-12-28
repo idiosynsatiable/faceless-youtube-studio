@@ -1,9 +1,11 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '@/lib/config';
 import { generateEditorialImage, generateHeroClip } from '@/lib/openai-media';
 
 export async function writeGeneratedVisuals(projectDir: string, prompts: string[]): Promise<string[]> {
+  if (isFnjProject({userId:path.basename(path.dirname(projectDir)),projectId:path.basename(projectDir),inputs:[projectDir],metadata:prompts})) throw new Error(LEGACY_BLOCK);
   await fs.mkdir(projectDir, { recursive: true });
   const clean = prompts.map((prompt) => prompt.trim()).filter(Boolean);
   if (clean.length === 0) throw new Error('at least one visual prompt is required');
@@ -29,3 +31,4 @@ export async function writeGeneratedVisuals(projectDir: string, prompts: string[
   }
   return visuals;
 }
+

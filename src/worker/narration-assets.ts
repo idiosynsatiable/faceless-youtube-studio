@@ -1,3 +1,4 @@
+import { isFnjProject, LEGACY_BLOCK } from '@/fnj/standard11.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -71,6 +72,7 @@ function ffconcat(value: string): string {
 }
 
 export async function writeNarrationAssets(projectDir: string, script: string, _durationMinutes: number): Promise<{ narration: string; captions: string }> {
+  if (isFnjProject({userId:path.basename(path.dirname(projectDir)),projectId:path.basename(projectDir),inputs:[projectDir],metadata:script})) throw new Error(LEGACY_BLOCK);
   await fs.mkdir(projectDir, { recursive: true });
   const chunks = splitNarration(script);
   if (chunks.length === 0) throw new Error('script is empty');
@@ -95,3 +97,4 @@ export async function writeNarrationAssets(projectDir: string, script: string, _
   await fs.writeFile(captions, buildCaptionTrack(script, narrationSeconds), 'utf8');
   return { narration, captions };
 }
+
