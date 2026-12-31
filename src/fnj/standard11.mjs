@@ -20,14 +20,14 @@ export function sha(file) {
 }
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const read = file => JSON.parse(fs.readFileSync(file,'utf8'));
-function relativeFile(root, name) {
+export function relativeFile(root, name) {
   invariant(isText(name) && !path.isAbsolute(name) && !name.split(/[\\/]/).includes('..'), 'unsafe relative file');
   const base = fs.realpathSync(root), candidate = path.resolve(base,name), actual = fs.realpathSync(candidate);
   invariant(actual.startsWith(base+path.sep) && actual === candidate && fs.statSync(actual).isFile(), 'file escapes root or is not regular: '+name);
   invariant(fs.statSync(actual).size > 0, 'empty file: '+name);
   return actual;
 }
-function pngDrawing(file){
+export function pngDrawing(file){
   const b=Buffer.alloc(24),fd=fs.openSync(file,'r');try{invariant(fs.readSync(fd,b,0,24,0)===24&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&b.toString('ascii',12,16)==='IHDR'&&b.readUInt32BE(16)>0&&b.readUInt32BE(20)>0,'source drawing is not a PNG image');}finally{fs.closeSync(fd);}
 }
 function saveExclusive(file, data) {
@@ -157,6 +157,7 @@ export function verifyRevision(root,userId,projectId,revisionDir,{ffprobe='/usr/
     }
     invariant(end===expected&&used.size===drawings.size,'unaccounted frames/drawings');
     invariant(manifest.cues.length===canon.cues.length,'cue registry mismatch');
+    const visible=new Set();
     for(const c of canon.cues){
       const take=manifest.cues.find(x=>x.id===c.id),shot=manifest.shots.find(s=>s.id===c.shot);
       invariant(take&&take.speaker===c.speaker&&take.text===c.text&&take.shot===c.shot&&take.start>=shot.start&&take.end<=shot.end&&Number.isInteger(take.start)&&Number.isInteger(take.end)&&take.end>take.start,'dialogue changed or missing: '+c.id);
@@ -165,10 +166,14 @@ export function verifyRevision(root,userId,projectId,revisionDir,{ffprobe='/usr/
       const recordingFile=relativeFile(revisionDir,take.recording);invariant(isHash(take.recordingHash)&&sha(recordingFile)===take.recordingHash,'missing or changed performance');
       const audioCheck=spawnSync(ffprobe,['-v','error','-select_streams','a:0','-show_entries','stream=sample_rate','-of','default=nw=1:nk=1',recordingFile],{encoding:'utf8',timeout:30000});invariant(audioCheck.status===0&&audioCheck.stdout.trim()==='48000','performance is not valid 48kHz audio');
       invariant(Array.isArray(take.phonemes)&&take.phonemes.length,'missing phoneme map');
-      let pos=take.start;for(const p of take.phonemes){ invariant(p.start===pos&&Number.isInteger(p.end)&&p.end>pos&&isText(p.phoneme)&&isText(p.mouth)&&['integrated','offscreen'].includes(p.kind),'phoneme coverage failure');pos=p.end; if(p.kind==='integrated')for(let i=p.start;i<p.end;i++){const f=manifest.frames[i];invariant(f?.mouths?.[c.speaker]===p.mouth,'mouth mismatch at '+i);}}
+      let pos=take.start;for(const p of take.phonemes){ invariant(p.start===pos&&Number.isInteger(p.end)&&p.end>pos&&isText(p.phoneme)&&isText(p.mouth)&&['integrated','offscreen'].includes(p.kind),'phoneme coverage failure');pos=p.end; if(p.kind==='integrated')for(let i=p.start;i<p.end;i++){const f=manifest.frames[i];invariant(f?.mouths?.[c.speaker]===p.mouth&&f.layers.some(l=>l.layer==='actor-'+c.speaker),'mouth mismatch at '+i);visible.add(i);}}
       invariant(pos===take.end,'phoneme gap');
     }
     invariant(new Set(manifest.cues.map(c=>c.id)).size===canon.cues.length,'duplicate cue');
+    // Older 30 fps manifests omit type. When present it must match visible speech.
+    for(const f of manifest.frames) if(f.type!==undefined) {
+      invariant(visible.has(f.frame)?f.type==='dialogue':['action','reaction'].includes(f.type),'wrong frame type at '+f.frame);
+    }
     const caption=relativeFile(revisionDir,manifest.captions);invariant(sha(caption)===manifest.captionHash,'caption hash mismatch');
     const media=relativeFile(revisionDir,manifest.media);mediaHash=sha(media);invariant(mediaHash===manifest.mediaHash,'media hash mismatch');
     const hashes=probe(media,expected,{ffprobe,ffmpeg});
@@ -182,7 +187,13 @@ export function verifyRevision(root,userId,projectId,revisionDir,{ffprobe='/usr/
     invariant(Array.isArray(review.shots)&&review.shots.length===manifest.shots.length,'incomplete review');
     for(const s of manifest.shots){
       nextShot=s.id;const row=review.shots.find(r=>r.id===s.id);
-      for(const check of CHECKS){const item=row?.checks?.[check];invariant(item&&['pass','na'].includes(item.status)&&isText(item.evidence)&&!(item.status==='na'&&['reference','keys','drawn-breakdowns','exposures','composite','playback','likeness','motion','story'].includes(check)),'OPEN/FIX review: '+s.id+'/'+check);}
+      const required=['reference','keys','drawn-breakdowns','exposures','composite','playback','likeness','motion','story'];
+      if(manifest.cues.some(c=>c.shot===s.id))required.push('audible-voice','audio');
+      if(manifest.frames.slice(s.start,s.end).some(f=>visible.has(f.frame)))required.push('voice-and-mouth','visible-lip-sync');
+      for(const check of CHECKS){
+        const item=row?.checks?.[check];
+        invariant(item&&['pass','na'].includes(item.status)&&isText(item.evidence)&&!(item.status==='na'&&required.includes(check)),'OPEN/FIX review: '+s.id+'/'+check);
+      }
     }
     for(const id of REGRESSIONS){const r=review.regressions?.[id];invariant(r?.status==='pass'&&isText(r.evidence),'OPEN regression: '+id);}
     ensureDefectsClosed(dir,manifest.revision,manifestHash,mediaHash);

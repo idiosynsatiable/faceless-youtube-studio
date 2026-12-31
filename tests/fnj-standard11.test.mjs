@@ -55,8 +55,22 @@ fails('generic voice route',m=>m.cues[0].route='generic',/voice substitution/);
 fails('sped-up dialogue',m=>m.cues[0].speed=1.2,/voice substitution/);
 fails('incorrect lip sync',m=>m.frames[0].mouths.Jack='B',/mouth mismatch/);
 fails('missing phoneme coverage',m=>m.cues[0].phonemes[0].end=2,/phoneme gap/);
+fails('visible dialogue declared as action',m=>m.frames[0].type='action',/wrong frame type/);
+fails('offscreen cue declared as visible dialogue',m=>{m.cues[0].phonemes[0].kind='offscreen';m.frames[0].type='dialogue';},/wrong frame type/);
 fails('changed media',m=>m.mediaHash='a'.repeat(64),/media hash mismatch/);
 test('actual FFmpeg decode passes technical gate but not independent review or release',()=>{const r=run();assert.equal(r.technical,true,JSON.stringify(r));assert.equal(r.independent,false);assert.equal(r.releaseAllowed,false);checkpoint(state,spec.userId,spec.projectId,r);});
+test('active speech cannot be waived as inapplicable in a pilot review',()=>{
+  const mutate=m=>{m.revision='visible';m.frames.forEach(f=>f.revision='visible');m.drawings.forEach(d=>d.revision='visible');};
+  const r=run(mutate);
+  assert.equal(r.technical,true);
+  const checks=Object.fromEntries(CHECKS.map(k=>[k,{status:k==='visible-lip-sync'?'na':'pass',evidence:'synthetic test only'}]));
+  const review={revision:'visible',manifestHash:r.manifestHash,mediaHash:r.mediaHash,reviewer:'reviewer',date:'fixture',
+    actingBenchmark:'P13',benchmarkEvidence:'synthetic test only',shots:[{id:'s1',checks}]};
+  saveReview(state,spec.userId,spec.projectId,write(root,'visible-review.json',review));
+  const result=run(mutate);
+  assert.equal(result.reviewReady,false);
+  assert.match(result.errors[0],/visible-lip-sync/);
+});
 test('independent reviewer, exact revision and complete inspection required',()=>{const r=run();const review={revision,manifestHash:r.manifestHash,mediaHash:r.mediaHash,reviewer:'independent-fixture-reviewer',date:'fixture',actingBenchmark:'P13',benchmarkEvidence:'synthetic test only',shots:[{id:'s1',checks:Object.fromEntries(CHECKS.map(k=>[k,{status:'pass',evidence:'synthetic test only'}]))}],regressions:Object.fromEntries(REGRESSIONS.map(k=>[k,{status:'pass',evidence:'synthetic test only'}]))};const file=write(root,'review.json',review);saveReview(state,spec.userId,spec.projectId,file);const verified=run();assert.equal(verified.reviewReady,true,JSON.stringify(verified));assert.equal(verified.releaseAllowed,false);assert.throws(()=>saveReview(state,spec.userId,spec.projectId,file),/EEXIST/);const stale=run(m=>m.frames[0].purpose='changed');assert.equal(stale.technical,true);assert.match(stale.errors[0],/stale/);});
 test('new unresolved defect reopens an otherwise reviewed cut',()=>{const defect=write(root,'defect.json',{id:'jack-watch',revision,status:'OPEN',start:0,end:1,evidence:'fixture',reviewer:'reviewer',correction:'restore right wrist'});recordDefect(state,spec.userId,spec.projectId,defect);assert.match(run().errors[0],/unresolved defect/);});
 test('tampered canon object blocks all revisions',()=>{const p=path.join(state,spec.userId,spec.projectId,'objects',spec.assets[0].sha256);fs.writeFileSync(p,'tampered');assert.match(run().errors[0],/locked asset mutated/);});

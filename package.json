@@ -9,7 +9,8 @@
   },
   "scripts": {
     "fnj": "node scripts/fnj-standard11.mjs",
-    "test:fnj": "node --test tests/fnj-standard11.test.mjs",
+    "fnj:coordinate": "node scripts/fnj-coordinator.mjs",
+    "test:fnj": "node --test tests/fnj-standard11.test.mjs tests/fnj-coordinator.test.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

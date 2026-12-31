@@ -1,5 +1,7 @@
 # Standard 11 — local enforcement
 
+For private 60 fps and 30 fps animation tests, source binding and single-owner revision review, use the [production coordinator](FNJ_COORDINATOR.md). The master gate below retains its original 30 fps target.
+
 This module is the FNJ-specific path in Faceless Studio; it is not a new production studio or an animation generator. Generic video pipelines remain available for non-FNJ use. Existing footage, voice recordings, story documents and uploads are not modified. This repository is public: **never commit private source artwork, voices, scripts, approval records or media.**
 
 ## Why
